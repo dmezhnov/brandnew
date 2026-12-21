@@ -1,0 +1,177 @@
+[settings]
+npm.package_manager = "bun"
+
+# mise install fetches every project dependency: a tool's postinstall runs on each
+# mise install that selects the tool, so CI jobs that leave a tool out (install_args)
+# skip its downloads. Hooks run plain commands, never `mise run`: a nested mise
+# installs every missing tool and can wait for the tool whose hook is running. On
+# Windows a hook runs under cmd: no single quotes and no $VAR in it.
+[tools]
+bun = "1.5.0"
+# actionlint runs shellcheck on workflow scripts only when it is on PATH: pinned, so lint sees the same locally and in CI.
+shellcheck = "0.12.0"
+# The linker of the release targets with a zig_sibling (.github/release/targets.toml).
+zig = "0.17.1"
+"github:rust-cross/cargo-zigbuild" = "0.25.1"
+
+[tools.rust]
+version = "1.100.1"
+profile = "minimal"
+# The crates of Cargo.lock.
+postinstall = { run = "cargo fetch --locked --manifest-path \"{{config_root}}/Cargo.toml\"", when = "always" }
+
+[tools.trunk]
+version = "1.3.4"
+# Its postinstall runs rustup and bun.
+depends = ["rust", "bun"]
+# The linters: clippy and rustfmt into the pinned toolchain, the rest from .trunk/trunk.yaml.
+postinstall = { run = "bun \"{{config_root}}/scripts/install-linters.bun.ts\"", when = "always" }
+
+[tasks.test]
+description = "Run all tests of the project: the Rust crate, the CI release scripts and the task scripts"
+dir = "{{config_root}}"
+shell = "bun -e"
+run = '''
+const r = await Bun.$`cargo test --all-targets`.nothrow();
+if (r.exitCode !== 0) throw new Error(`cargo test failed (exit ${r.exitCode})`);
+// Compilers the tests start can take many seconds the first time on a CI runner.
+const b = await Bun.$`bun test --timeout 60000 ./.github/release ./scripts`.nothrow();
+if (b.exitCode !== 0) throw new Error(`bun test ./.github/release ./scripts failed (exit ${b.exitCode})`);
+'''
+
+[tasks.lint]
+description = "Run every linter (clippy, rustfmt check, taplo, yamllint, security scanners) through trunk"
+dir = "{{config_root}}"
+shell = "bun -e"
+run = '''
+// --no-fix: without a terminal trunk answers its own "Apply formatting?" prompt with yes.
+const r = await Bun.$`bun scripts/trunk.bun.ts check --all --no-fix --no-progress`.nothrow();
+if (r.exitCode !== 0) throw new Error(`trunk check failed (exit ${r.exitCode})`);
+'''
+
+[tasks.format]
+description = "Run every formatter (rustfmt, taplo, bun fmt) through trunk"
+dir = "{{config_root}}"
+shell = "bun -e"
+run = '''
+const r = await Bun.$`bun scripts/trunk.bun.ts fmt --all --no-progress`.nothrow();
+if (r.exitCode !== 0) throw new Error(`trunk fmt failed (exit ${r.exitCode})`);
+'''
+
+[tasks.build]
+description = "Build the release binaries new and brandnew (cargo build --release --locked); CARGO_BUILD_TARGET, when set, picks the target, BRANDNEW_ZIG_TARGET (triple, for gnu with .<glibc>) builds with cargo-zigbuild"
+dir = "{{config_root}}"
+shell = "bun -e"
+run = '''
+const zig = Bun.env.BRANDNEW_ZIG_TARGET;
+const r = await (zig ? Bun.$`cargo-zigbuild build --release --locked --target ${zig}` : Bun.$`cargo build --release --locked`).nothrow();
+if (r.exitCode !== 0) throw new Error(`${zig ? "cargo-zigbuild" : "cargo"} build failed (exit ${r.exitCode})`);
+'''
+
+[tasks.version]
+description = "Print the package version from Cargo.toml"
+dir = "{{config_root}}"
+shell = "bun -e"
+run = '''
+console.log(Bun.TOML.parse(await Bun.file("Cargo.toml").text()).package.version);
+'''
+
+[tasks.publish]
+description = "Set the Cargo.toml version, commit everything, push to test and stream the CI run (mise lint, build, test on a fresh checkout -> fast-forward main -> tag v<version> -> GitHub release), then fetch origin"
+dir = "{{config_root}}"
+usage = '''
+arg "<version>" help="New package version, e.g. 0.2.0; the release tag is v<version>"
+arg "<message>" help="Commit message for the release commit; it also becomes the release notes"
+'''
+shell = "bun -e"
+run = '''
+const version = Bun.env.usage_version ?? "", message = Bun.env.usage_message ?? "";
+if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`version must look like 0.2.0, got "${version}"`);
+if (!message.trim()) throw new Error("the commit message is empty");
+
+async function run(cmd: ReturnType<typeof Bun.$>, what: string): Promise<string> {
+  const out = await cmd.quiet().nothrow();
+  if (out.exitCode !== 0) throw new Error(`${what} failed (exit ${out.exitCode}): ${out.stderr.toString().trim()}`);
+  return out.text();
+}
+
+if ((await run(Bun.$`git ls-remote --tags origin refs/tags/v${version}`, "git ls-remote")).trim())
+  throw new Error(`tag v${version} already exists on origin; pick a new version`);
+// The checks CI runs, on a fresh checkout as CI has it: a failure here costs minutes, not a CI round trip.
+const { checkFresh } = await import(`${process.cwd()}/scripts/check-fresh/check-fresh.ts`);
+await checkFresh("nothing was committed");
+
+const manifest = await Bun.file("Cargo.toml").text();
+if (!/^version = "[^"]*"/m.test(manifest)) throw new Error("no version line in Cargo.toml");
+await Bun.write("Cargo.toml", manifest.replace(/^version = "[^"]*"/m, `version = "${version}"`));
+await run(Bun.$`cargo metadata --format-version 1`, "cargo metadata (Cargo.lock update)");
+await run(Bun.$`git add -A`, "git add");
+await run(Bun.$`git commit -q -m ${message}`, "git commit");
+await run(Bun.$`git push -q origin HEAD:test --force-with-lease`, "git push");
+
+// Match the run by the pushed SHA, not "latest"; it takes a few seconds to register.
+const sha = (await run(Bun.$`git rev-parse HEAD`, "git rev-parse")).trim();
+let runId = "";
+for (let i = 0; i < 10 && !runId; i++) {
+  await Bun.sleep(3000);
+  const runs = JSON.parse(await run(Bun.$`gh run list --branch test --limit 10 --json databaseId,headSha`, "gh run list"));
+  runId = String(runs.find((r: { headSha: string }) => r.headSha === sha)?.databaseId ?? "");
+}
+if (!runId) throw new Error(`no Publish run for ${sha} after 30 s; check GitHub Actions: gh run list --branch test`);
+const watch = await Bun.$`gh run watch ${runId} --exit-status`.nothrow();
+if (watch.exitCode !== 0) throw new Error(`Publish run ${runId} failed; main is untouched: gh run view ${runId} --log-failed`);
+
+// CI fast-forwarded main on the remote; refresh origin/main so local main no longer shows "ahead".
+await run(Bun.$`git fetch -q origin`, "git fetch");
+console.log(`released v${version}`);
+'''
+
+[tasks.republish]
+description = "Keep the GitHub history at one commit: fold every local commit and change into the single root commit, force-push main and test (with lease) and stream the Publish run, which retests and then replaces the release and tag of the current version; a red run leaves them as they were"
+dir = "{{config_root}}"
+shell = "bun -e"
+run = '''
+async function run(cmd: ReturnType<typeof Bun.$>, what: string): Promise<string> {
+  const out = await cmd.quiet().nothrow();
+  if (out.exitCode !== 0) throw new Error(`${what} failed (exit ${out.exitCode}): ${out.stderr.toString().trim()}`);
+  return out.text().trim();
+}
+
+// The checks CI runs, on a fresh checkout as CI has it: a failure here costs minutes, not a CI round trip.
+const { checkFresh } = await import(`${process.cwd()}/scripts/check-fresh/check-fresh.ts`);
+await checkFresh("nothing was changed");
+
+// Fold: the root commit gets the current tree (staged changes included), keeping its message.
+await run(Bun.$`git add -A`, "git add");
+const root = await run(Bun.$`git rev-list --max-parents=0 HEAD`, "git rev-list");
+if (root.includes("\n")) throw new Error(`several root commits:\n${root}`);
+await run(Bun.$`git reset -q --soft ${root}`, "git reset --soft");
+await run(Bun.$`git commit -q --amend --no-edit --allow-empty`, "git commit --amend");
+const count = await run(Bun.$`git rev-list --count HEAD`, "git rev-list --count");
+if (count !== "1") throw new Error(`history has ${count} commits after folding, expected 1`);
+
+// Lease on what origin holds now, so a push nobody here has seen is never overwritten.
+const heads = await run(Bun.$`git ls-remote origin refs/heads/main refs/heads/test`, "git ls-remote");
+const remote = Object.fromEntries(heads.split("\n").filter(Boolean).map((l) => { const [sha, ref] = l.split("\t"); return [ref.replace("refs/heads/", ""), sha]; }));
+if (!remote.main || !remote.test) throw new Error(`origin lacks main or test:\n${heads}`);
+const sha = await run(Bun.$`git rev-parse HEAD`, "git rev-parse");
+if (remote.main === sha && remote.test === sha) { console.log(`origin already holds ${sha}; nothing to do`); process.exit(0); }
+
+const version = await run(Bun.$`mise run -q version`, "mise run version");
+const tag = `v${version}`;
+
+await run(Bun.$`git push -q --force-with-lease=main:${remote.main} --force-with-lease=test:${remote.test} origin HEAD:main HEAD:test`, "git push");
+
+// Match the run by the pushed SHA, not "latest"; it takes a few seconds to register.
+let runId = "";
+for (let i = 0; i < 10 && !runId; i++) {
+  await Bun.sleep(3000);
+  const runs = JSON.parse(await run(Bun.$`gh run list --branch test --limit 10 --json databaseId,headSha`, "gh run list"));
+  runId = String(runs.find((r: { headSha: string }) => r.headSha === sha)?.databaseId ?? "");
+}
+if (!runId) throw new Error(`no Publish run for ${sha} after 30 s; the release ${tag} is still the old one: gh run list --branch test`);
+const watch = await Bun.$`gh run watch ${runId} --exit-status`.nothrow();
+if (watch.exitCode !== 0) throw new Error(`Publish run ${runId} failed; the release ${tag} is still the old one: gh run view ${runId} --log-failed`);
+await run(Bun.$`git fetch -q --tags --force origin`, "git fetch");
+console.log(`republished ${tag} as the single commit ${sha}`);
+'''
