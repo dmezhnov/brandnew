@@ -11,3 +11,80 @@ run = '''
 const r = await Bun.$`cargo test --all-targets`.nothrow();
 if (r.exitCode !== 0) throw new Error(`cargo test failed (exit ${r.exitCode})`);
 '''
+
+[tasks.lint]
+description = "Run every linter (clippy, rustfmt check, taplo, yamllint, security scanners) through trunk"
+dir = "{{config_root}}"
+shell = "bun -e"
+run = '''
+// --no-fix: without a terminal trunk answers its own "Apply formatting?" prompt with yes.
+const r = await Bun.$`trunk check --all --no-fix --no-progress`.nothrow();
+if (r.exitCode !== 0) throw new Error(`trunk check failed (exit ${r.exitCode})`);
+'''
+
+[tasks.format]
+description = "Run every formatter (rustfmt, taplo, prettier) through trunk"
+dir = "{{config_root}}"
+shell = "bun -e"
+run = '''
+const r = await Bun.$`trunk fmt --all --no-progress`.nothrow();
+if (r.exitCode !== 0) throw new Error(`trunk fmt failed (exit ${r.exitCode})`);
+'''
+
+[tasks.version]
+description = "Print the package version from Cargo.toml"
+dir = "{{config_root}}"
+shell = "bun -e"
+run = '''
+console.log(Bun.TOML.parse(await Bun.file("Cargo.toml").text()).package.version);
+'''
+
+[tasks.publish]
+description = "Set the Cargo.toml version, commit everything, push to test and stream the CI run (mise test -> fast-forward main -> tag v<version> -> GitHub release), then fetch origin"
+dir = "{{config_root}}"
+usage = '''
+arg "<version>" help="New package version, e.g. 0.2.0; the release tag is v<version>"
+arg "<message>" help="Commit message for the release commit; it also becomes the release notes"
+'''
+shell = "bun -e"
+run = '''
+const version = Bun.env.usage_version ?? "", message = Bun.env.usage_message ?? "";
+if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`version must look like 0.2.0, got "${version}"`);
+if (!message.trim()) throw new Error("the commit message is empty");
+
+async function run(cmd: ReturnType<typeof Bun.$>, what: string): Promise<string> {
+  const out = await cmd.quiet().nothrow();
+  if (out.exitCode !== 0) throw new Error(`${what} failed (exit ${out.exitCode}): ${out.stderr.toString().trim()}`);
+  return out.text();
+}
+
+if ((await run(Bun.$`git ls-remote --tags origin refs/tags/v${version}`, "git ls-remote")).trim())
+  throw new Error(`tag v${version} already exists on origin; pick a new version`);
+// The same checks CI runs: a failure here costs seconds, not a CI round trip.
+const test = await Bun.$`mise test`.nothrow();
+if (test.exitCode !== 0) throw new Error(`mise test failed (exit ${test.exitCode}); nothing was committed`);
+
+const manifest = await Bun.file("Cargo.toml").text();
+if (!/^version = "[^"]*"/m.test(manifest)) throw new Error("no version line in Cargo.toml");
+await Bun.write("Cargo.toml", manifest.replace(/^version = "[^"]*"/m, `version = "${version}"`));
+await run(Bun.$`cargo metadata --format-version 1`, "cargo metadata (Cargo.lock update)");
+await run(Bun.$`git add -A`, "git add");
+await run(Bun.$`git commit -q -m ${message}`, "git commit");
+await run(Bun.$`git push -q origin HEAD:test --force-with-lease`, "git push");
+
+// Match the run by the pushed SHA, not "latest"; it takes a few seconds to register.
+const sha = (await run(Bun.$`git rev-parse HEAD`, "git rev-parse")).trim();
+let runId = "";
+for (let i = 0; i < 10 && !runId; i++) {
+  await Bun.sleep(3000);
+  const runs = JSON.parse(await run(Bun.$`gh run list --branch test --limit 10 --json databaseId,headSha`, "gh run list"));
+  runId = String(runs.find((r: { headSha: string }) => r.headSha === sha)?.databaseId ?? "");
+}
+if (!runId) throw new Error(`no Publish run for ${sha} after 30 s; check GitHub Actions: gh run list --branch test`);
+const watch = await Bun.$`gh run watch ${runId} --exit-status`.nothrow();
+if (watch.exitCode !== 0) throw new Error(`Publish run ${runId} failed; main is untouched: gh run view ${runId} --log-failed`);
+
+// CI fast-forwarded main on the remote; refresh origin/main so local main no longer shows "ahead".
+await run(Bun.$`git fetch -q origin`, "git fetch");
+console.log(`released v${version}`);
+'''

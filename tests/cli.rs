@@ -26,7 +26,11 @@ impl Sandbox {
     }
 
     fn run(&self, bin: &str, args: &[&str]) -> Output {
-        Command::new(bin).args(args).current_dir(&self.0).output().unwrap()
+        Command::new(bin)
+            .args(args)
+            .current_dir(&self.0)
+            .output()
+            .unwrap()
     }
 }
 
@@ -130,12 +134,20 @@ fn type_mismatch_is_an_error() {
 
     let o = s.run(NEW, &["foo"]);
     assert_eq!(o.status.code(), Some(1));
-    assert!(stderr(&o).starts_with("error: foo: "), "stderr: {}", stderr(&o));
+    assert!(
+        stderr(&o).starts_with("error: foo: "),
+        "stderr: {}",
+        stderr(&o)
+    );
     assert!(s.path("foo").is_dir());
 
     let o = s.run(NEW, &["bar/"]);
     assert_eq!(o.status.code(), Some(1));
-    assert!(stderr(&o).starts_with("error: bar/: "), "stderr: {}", stderr(&o));
+    assert!(
+        stderr(&o).starts_with("error: bar/: "),
+        "stderr: {}",
+        stderr(&o)
+    );
     assert!(is_empty_file(&s.path("bar")));
 }
 
@@ -146,7 +158,11 @@ fn parent_is_a_file_is_an_error() {
     fs::write(s.path("p"), "").unwrap();
     let o = s.run(NEW, &["p/q.txt", "ok/"]);
     assert_eq!(o.status.code(), Some(1));
-    assert!(stderr(&o).starts_with("error: p/q.txt: "), "stderr: {}", stderr(&o));
+    assert!(
+        stderr(&o).starts_with("error: p/q.txt: "),
+        "stderr: {}",
+        stderr(&o)
+    );
     assert_eq!(stdout(&o), "created ok/\n");
 }
 
@@ -195,5 +211,9 @@ fn brandnew_is_the_same_command() {
     assert!(is_empty_file(&s.path("a/b.txt")));
 
     let o = s.run(BRANDNEW, &["--help"]);
-    assert!(stdout(&o).contains("Usage: brandnew"), "stdout: {}", stdout(&o));
+    assert!(
+        stdout(&o).contains("Usage: brandnew"),
+        "stdout: {}",
+        stdout(&o)
+    );
 }

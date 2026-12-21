@@ -39,8 +39,16 @@ pub fn main(name: &'static str) -> ExitCode {
         Ok(cli) => cli,
         Err(e) => e.exit(),
     };
-    let ok = report_all(&cli.paths, &mut io::stdout().lock(), &mut io::stderr().lock());
-    if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+    let ok = report_all(
+        &cli.paths,
+        &mut io::stdout().lock(),
+        &mut io::stderr().lock(),
+    );
+    if ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
 }
 
 /// Creates every path and prints one line per path; returns false if any failed.
@@ -102,7 +110,9 @@ fn create_file(path: &Path) -> Outcome {
     // create_new: never truncates a file that appeared since the check above.
     match OpenOptions::new().write(true).create_new(true).open(path) {
         Ok(_) => Outcome::Created,
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Outcome::Failed("file already exists".into()),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+            Outcome::Failed("file already exists".into())
+        }
         Err(e) => Outcome::Failed(e.to_string()),
     }
 }

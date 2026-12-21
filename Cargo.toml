@@ -5,8 +5,17 @@ edition = "2024"
 rust-version = "1.85"
 description = "Create new files and directories in one command: `new a/b/c.txt d/`"
 license = "MIT"
+repository = "https://github.com/dmezhnov/brandnew"
 readme = "README.md"
 keywords = ["cli", "touch", "mkdir", "files", "scaffold"]
+include = [
+  "/src",
+  "/tests",
+  "/Cargo.toml",
+  "/Cargo.lock",
+  "/README.md",
+  "/LICENSE",
+]
 categories = ["command-line-utilities", "filesystem"]
 
 [[bin]]
