@@ -1,0 +1,47 @@
+name: Install Ubuntu packages
+description: Installs packages with apt, their files from a cache (the Ubuntu mirror of the runners at times sends under 100 kB/s). Needs bun from mise.
+
+inputs:
+    packages:
+        description: Package names, separated by spaces or newlines
+        required: true
+
+runs:
+    using: composite
+    steps:
+        # The key names the exact files apt wants: jobs with the same packages share one
+        # cache, and a new version of a package makes a new one.
+        - name: Name the cache
+          id: plan
+          shell: bash
+          env:
+              PACKAGES: ${{ inputs.packages }}
+          run: mise x -- bun .github/release/build/apt-debs/apt-debs.bun.ts plan
+
+        - name: Restore the packages
+          id: debs
+          if: steps.plan.outputs.key != ''
+          uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          with:
+              path: ${{ runner.temp }}/apt-debs
+              key: ${{ steps.plan.outputs.key }}
+
+        - name: Download the packages
+          if: steps.plan.outputs.key != '' && steps.debs.outputs.cache-hit != 'true'
+          shell: bash
+          env:
+              PACKAGES: ${{ inputs.packages }}
+          run: mise x -- bun .github/release/build/apt-debs/apt-debs.bun.ts download "$RUNNER_TEMP/apt-debs"
+
+        - name: Save the packages
+          if: steps.plan.outputs.key != '' && steps.debs.outputs.cache-hit != 'true'
+          uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          with:
+              path: ${{ runner.temp }}/apt-debs
+              key: ${{ steps.debs.outputs.cache-primary-key }}
+
+        - name: Install the packages
+          shell: bash
+          env:
+              PACKAGES: ${{ inputs.packages }}
+          run: mise x -- bun .github/release/build/apt-debs/apt-debs.bun.ts install "$RUNNER_TEMP/apt-debs"

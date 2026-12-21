@@ -1,0 +1,45 @@
+[package]
+name = "brandnew"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Create new files and directories in one command: `new a/b/c.txt d/`"
+license = "MIT"
+repository = "https://github.com/dmezhnov/brandnew"
+readme = "README.md"
+keywords = ["cli", "touch", "mkdir", "files", "scaffold"]
+include = [
+  "/src",
+  "/tests",
+  "/Cargo.toml",
+  "/Cargo.lock",
+  "/README.md",
+  "/LICENSE",
+]
+categories = ["command-line-utilities", "filesystem"]
+
+[dependencies]
+anstream = "=1.0.1"
+anstyle = "=1.0.15"
+lexopt = "=0.3.2"
+
+# A panic is a bug: expected failures go through Result (see .trunk/configs/clippy.toml for tests).
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+todo = "deny"
+unimplemented = "deny"
+unreachable = "deny"
+string_slice = "deny"
+arithmetic_side_effects = "deny"
+# println! and friends panic when the stream is closed; write through writeln! and handle the Result.
+print_stdout = "deny"
+print_stderr = "deny"
+absolute_paths = "deny"
+disallowed_methods = "deny"
+
+[dev-dependencies]
+# No fork/timeout: their process and tempfile deps may not build on every release target.
+proptest = { version = "=1.12.0", default-features = false, features = ["std"] }

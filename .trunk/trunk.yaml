@@ -1,0 +1,223 @@
+# This file controls the behavior of Trunk: https://docs.trunk.io/cli
+# To learn more about the format of this file, see https://docs.trunk.io/reference/trunk-yaml
+version: 0.1
+cli:
+    version: 1.31.0
+# Trunk provides extensibility via plugins. (https://docs.trunk.io/plugins)
+plugins:
+    sources:
+        - id: trunk
+          ref: v1.12.0
+          uri: https://github.com/trunk-io/plugins
+# This is the section where you manage your linters. (https://docs.trunk.io/check/configuration)
+lint:
+    enabled:
+        - actionlint@1.17.1
+        - blank-lines
+        - bun-fmt
+        - clippy-mise
+        - eslint-bun
+        - function-docs
+        - git-diff-check
+        - one-item
+        - osv-scanner@2.8.0
+        - rustfmt-mise
+        - taplo@0.10.0
+        - trufflehog@3.100.2
+        - tsc-bun
+        - yamllint@1.38.0
+    definitions:
+        - name: blank-lines
+          files: [rust]
+          description: blank lines between the kinds of Rust statements
+          commands:
+              - name: format
+                output: rewrite
+                run: bun ${workspace}/scripts/blank-lines.bun.ts ${target}
+                success_codes: [0]
+                formatter: true
+                in_place: true
+                batch: true
+          affects_cache:
+              - bun.lock
+              - scripts/blank-lines.bun.ts
+              - scripts/blank-lines/*.ts
+          environment:
+              - name: PATH
+                list: ['${env.PATH}']
+              - name: HOME
+                value: ${env.HOME}
+        # bun fmt formats like prettier (the files prettier formatted here all pass its
+        # --check unchanged) with the bun of mise.toml, so trunk downloads neither Node
+        # nor prettier.
+        - name: bun-fmt
+          files: [typescript, javascript, json, yaml, markdown, css, html]
+          description: bun fmt of the mise bun
+          commands:
+              - name: format
+                output: rewrite
+                run: bun fmt ${target}
+                success_codes: [0]
+                formatter: true
+                in_place: true
+                batch: true
+          environment:
+              - name: PATH
+                list: ['${env.PATH}']
+              - name: HOME
+                value: ${env.HOME}
+        # clippy and rustfmt of the trunk plugin download their own Rust (1.9 GB); these
+        # run the toolchain mise installs (mise.toml [tools] rust), found on PATH, so the
+        # version lives in one place. Copies of the plugin v1.12.0 definitions otherwise.
+        - name: clippy-mise
+          files: [rust]
+          description: clippy of the mise Rust toolchain
+          commands:
+              - name: lint
+                output: clippy
+                # --all-targets: the plugin lints the library and binaries only; this adds
+                # tests and examples (clippy.toml relaxes the panic lints in tests).
+                run: cargo clippy --message-format json --locked --all-targets -- --cap-lints=warn --no-deps
+                success_codes: [0, 101, 383]
+                run_from: ${target_directory}
+                target: ${parent_with(Cargo.toml)}
+                disable_upstream: true
+          affects_cache:
+              - Cargo.toml
+              - Cargo.lock
+          direct_configs:
+              - clippy.toml
+          environment:
+              - name: PATH
+                list: ['${env.PATH}']
+              - name: HOME
+                value: ${env.HOME}
+              # Crates from the user's cargo home (mise install fetches them); a target
+              # dir of its own, so lint and build do not invalidate each other.
+              - name: CARGO_TARGET_DIR
+                value: ${cachedir}/cargo_target_dir
+          issue_url_format: https://rust-lang.github.io/rust-clippy/master/#{}
+        - name: eslint-bun
+          files: [typescript]
+          description: ESLint of package.json under the mise bun
+          commands:
+              - name: lint
+                output: eslint
+                run: bun ${workspace}/node_modules/eslint/bin/eslint.js --config ${workspace}/.trunk/configs/eslint.config.mjs --output-file ${tmpfile} --format json ${target}
+                success_codes: [0, 1]
+                read_output_from: tmp_file
+                batch: true
+              - name: format
+                output: rewrite
+                run: bun ${workspace}/node_modules/eslint/bin/eslint.js --config ${workspace}/.trunk/configs/eslint.config.mjs --fix --fix-type layout ${target}
+                success_codes: [0, 1]
+                formatter: true
+                in_place: true
+                batch: true
+          affects_cache:
+              - .trunk/configs/eslint.config.mjs
+              - .trunk/configs/function-docs.mjs
+              - .trunk/configs/one-item.mjs
+              - bun.lock
+              - tsconfig.json
+              - scripts/**/*.ts
+              - .github/**/*.ts
+          environment:
+              - name: PATH
+                list: ['${env.PATH}']
+              - name: HOME
+                value: ${env.HOME}
+          issue_url_format: https://eslint.org/docs/rules/{}
+        - name: function-docs
+          files: [rust]
+          description: a doc comment on every Rust function, mod.rs and lib.rs
+          commands:
+              - name: lint
+                output: regex
+                parse_regex: "(?P<path>.*):(?P<line>\\d+):(?P<col>\\d+): \\[(?P<severity>.*)\\] (?P<message>.*) \\((?P<code>.*)\\)"
+                run: bun ${workspace}/scripts/function-docs.bun.ts ${target}
+                success_codes: [0]
+                read_output_from: stdout
+                batch: true
+          affects_cache:
+              - bun.lock
+              - scripts/blank-lines/parse-source.ts
+              - scripts/function-docs.bun.ts
+              - scripts/function-docs/*.ts
+          environment:
+              - name: PATH
+                list: ['${env.PATH}']
+              - name: HOME
+                value: ${env.HOME}
+        # One item per file, named like the file; the exceptions are in the script.
+        - name: one-item
+          files: [rust]
+          description: one item per Rust source file
+          commands:
+              - name: lint
+                output: regex
+                parse_regex: "(?P<path>.*):(?P<line>\\d+):(?P<col>\\d+): \\[(?P<severity>.*)\\] (?P<message>.*) \\((?P<code>.*)\\)"
+                run: bun ${workspace}/scripts/one-item.bun.ts ${target}
+                success_codes: [0]
+                read_output_from: stdout
+                batch: true
+          affects_cache:
+              - scripts/one-item.bun.ts
+              - scripts/one-item/*.ts
+          environment:
+              - name: PATH
+                list: ['${env.PATH}']
+              - name: HOME
+                value: ${env.HOME}
+        - name: rustfmt-mise
+          files: [rust]
+          description: rustfmt of the mise Rust toolchain
+          commands:
+              - name: format
+                output: rewrite
+                run: rustfmt ${target}
+                success_codes: [0]
+                formatter: true
+                in_place: true
+                batch: true
+          affects_cache:
+              - Cargo.toml
+              - Cargo.lock
+          direct_configs:
+              - rustfmt.toml
+              - .rustfmt.toml
+          environment:
+              - name: PATH
+                list: ['${env.PATH}']
+              - name: HOME
+                value: ${env.HOME}
+        - name: tsc-bun
+          files: [typescript]
+          description: type check by tsc of package.json under the mise bun
+          commands:
+              - name: lint
+                output: regex
+                parse_regex: "(?P<path>.*)\\((?P<line>\\d+),(?P<col>\\d+)\\): (?P<severity>error) (?P<code>TS\\d+): (?P<message>.*)"
+                run: bun ${workspace}/node_modules/typescript/bin/tsc --pretty false --project .
+                success_codes: [0, 2]
+                read_output_from: stdout
+                run_from: ${target_directory}
+                target: ${parent_with(tsconfig.json)}
+                disable_upstream: true
+          affects_cache:
+              - bun.lock
+              - tsconfig.json
+              - scripts/**/*.ts
+              - .github/**/*.ts
+          environment:
+              - name: PATH
+                list: ['${env.PATH}']
+              - name: HOME
+                value: ${env.HOME}
+actions:
+    disabled:
+        - trunk-announce
+        - trunk-check-pre-push
+        - trunk-fmt-pre-commit
+    enabled:
+        - trunk-upgrade-available
