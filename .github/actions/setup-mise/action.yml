@@ -1,0 +1,78 @@
+name: Set up mise
+description: Installs the tools of mise.toml, and a nightly Rust if named, each from a cache that lives until its version changes
+
+inputs:
+    install_args:
+        description: The tools to install; empty = all
+        default: ''
+    nightly:
+        description: A nightly toolchain to install with rust-src, e.g. nightly-2026-12-22; empty = none
+        default: ''
+
+runs:
+    using: composite
+    steps:
+        # From the versions alone: other edits of mise.toml must not make every runner
+        # download the tools again and fill the 10 GB of caches with copies.
+        - name: Name the caches
+          id: key
+          shell: bash
+          run: |
+              rust="$(tr -d '\r' < mise.toml | sed -n '/^\[tools\.rust\]/,/^$/s/^version = "\(.*\)"$/\1/p')"
+              if [ -z "$rust" ]; then
+                echo "::error::no version in [tools.rust] of mise.toml"
+                exit 1
+              fi
+              tools="$(tr -d '\r' < mise.toml | sed '/^\[tasks/,$d' | sed '/^#/d;/^$/d' | git hash-object --stdin)"
+              printf '%s\n' "rust=$rust" "tools=$tools" >> "$GITHUB_OUTPUT"
+
+        # The rustup toolchain lives outside the mise cache (MISE_DATA_DIR); without this
+        # every job downloads it whenever the runner image ships another Rust.
+        - name: Restore the Rust toolchain
+          id: rust
+          if: inputs.install_args == '' || contains(inputs.install_args, 'rust')
+          uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          with:
+              path: |
+                  ~/.rustup/toolchains/*
+                  !~/.rustup/toolchains/stable-*
+              key: rust-${{ runner.os }}-${{ runner.arch }}-${{ steps.key.outputs.rust }}
+
+        - name: Install mise
+          uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+          with:
+              version: 2026.12.14
+              install_args: ${{ inputs.install_args }}
+              cache_key: '{{cache_key_prefix}}-{{platform}}-{{version}}-{{install_args_hash}}-{{cache_period}}-${{ steps.key.outputs.tools }}'
+
+        # Saved at once: targets and toolchains added later do not get into it.
+        - name: Save the Rust toolchain
+          if: steps.rust.outputs.cache-primary-key != '' && steps.rust.outputs.cache-hit != 'true'
+          uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          with:
+              path: |
+                  ~/.rustup/toolchains/*
+                  !~/.rustup/toolchains/stable-*
+              key: ${{ steps.rust.outputs.cache-primary-key }}
+
+        - name: Restore the nightly toolchain
+          id: nightly
+          if: inputs.nightly != ''
+          uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          with:
+              path: ~/.rustup/toolchains/nightly-*
+              key: rust-${{ runner.os }}-${{ runner.arch }}-${{ inputs.nightly }}
+
+        - name: Install the nightly toolchain
+          if: inputs.nightly != ''
+          shell: bash
+          env:
+              NIGHTLY: ${{ inputs.nightly }}
+          run: mise x -- rustup toolchain install "$NIGHTLY" --profile minimal --component rust-src
+
+        - name: Save the nightly toolchain
+          if: inputs.nightly != '' && steps.nightly.outputs.cache-hit != 'true'
+          uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          with:
+              path: ~/.rustup/toolchains/nightly-*
+              key: ${{ steps.nightly.outputs.cache-primary-key }}

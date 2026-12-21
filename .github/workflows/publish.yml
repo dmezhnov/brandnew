@@ -1,0 +1,751 @@
+name: Publish
+
+# A push to `test` (mise run republish, later mise publish) is checked here: the
+# linters, the release build and the crate tests, then every release target is built and tested on its own platform
+# (.github/release/targets.toml). Only when every target outside
+# .github/release/non-blocking.toml passed does the run move `main`, tag
+# v<version> and create the GitHub release with the archives and SHA256SUMS; a
+# republish replaces `main` and the release of its version. A red run leaves `main`, the tag
+# and the release untouched.
+on:
+    push:
+        branches:
+            - test
+
+permissions:
+    contents: read
+
+concurrency:
+    group: publish
+    cancel-in-progress: false
+
+defaults:
+    run:
+        shell: bash
+
+jobs:
+    test:
+        name: Test, plan the release matrix
+        runs-on: ubuntu-26.04
+        outputs:
+            version: ${{ steps.version.outputs.version }}
+            tag: ${{ steps.version.outputs.tag }}
+            main: ${{ steps.main.outputs.main }}
+            sct: ${{ steps.plan.outputs.sct }}
+            vm: ${{ steps.plan.outputs.vm }}
+            cygwin: ${{ steps.plan.outputs.cygwin }}
+            ohos: ${{ steps.plan.outputs.ohos }}
+            fuchsia: ${{ steps.plan.outputs.fuchsia }}
+        steps:
+            - name: Checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+            - name: Install mise
+              uses: ./.github/actions/setup-mise
+
+            # The release job moves main only if it is still there.
+            - name: Record main
+              id: main
+              run: mise x -- bun .github/release/publish/push-main/record-main.bun.ts
+
+            - name: Resolve version
+              id: version
+              run: |
+                  version="$(mise run -q version)"
+                  echo "version=${version}" >> "$GITHUB_OUTPUT"
+                  echo "tag=v${version}" >> "$GITHUB_OUTPUT"
+
+            - name: Ensure release tag is new or republished
+              run: mise x -- bun .github/release/publish/check-tag/check-tag.bun.ts "${{ steps.version.outputs.tag }}"
+
+            - name: Lint
+              run: mise lint
+
+            - name: Build
+              run: mise build
+
+            - name: Test
+              run: mise test
+
+            - name: Check the crate packages for crates.io
+              run: mise x -- cargo publish --dry-run --locked
+
+            # One JSON list per job below; the expected target_os/target_arch come from rustc.
+            - name: Plan the release matrix
+              id: plan
+              run: mise x -- bun .github/release/plan/plan.bun.ts
+
+    # Targets whose cross toolchain and test runner (native, qemu-user, Wine)
+    # taiki-e/setup-cross-toolchain-action provides: Linux, Windows, macOS, Android.
+    sct:
+        name: ${{ matrix.triple }}
+        needs: test
+        if: needs.test.outputs.sct != '[]'
+        runs-on: ${{ matrix.runner }}
+        timeout-minutes: 60
+        strategy:
+            fail-fast: false
+            matrix:
+                include: ${{ fromJSON(needs.test.outputs.sct) }}
+        env:
+            # Baked into tests/platform.rs at compile time: the test fails when the
+            # binary does not run on the target's platform.
+            BRANDNEW_EXPECT_OS: ${{ matrix.os }}
+            BRANDNEW_EXPECT_ARCH: ${{ matrix.arch }}
+            # Only the tools this job uses: no tool appears later on its own (mise x and
+            # mise run would install it, running its postinstall downloads).
+            MISE_AUTO_INSTALL: 'false'
+        steps:
+            - name: Checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+            - name: Install mise
+              uses: ./.github/actions/setup-mise
+              with:
+                  # rust: crates (its postinstall); no linters here.
+                  install_args: rust bun ${{ matrix.zig_sibling != '' && 'zig github:rust-cross/cargo-zigbuild' || '' }}
+
+            # Into the toolchain pinned in mise.toml, whatever rustup's default is.
+            - name: Add the Rust target
+              run: mise x -- rustup target add "${{ matrix.triple }}"
+
+            # Sets CARGO_BUILD_TARGET, the linker and the test runner of the target; with a
+            # zig_sibling (targets.toml) those of the sibling, corrected in the next step.
+            - name: Set up the cross toolchain
+              uses: taiki-e/setup-cross-toolchain-action@be8cad6b026df20e8391bf21ae06f34a569cf34a # v1.46.1
+              with:
+                  target: ${{ matrix.zig_sibling || matrix.triple }}
+
+            # cargo-zigbuild brings the linker; the kernel runs the binaries through the
+            # QEMU the action registered for the sibling's architecture (binfmt_misc).
+            - name: Build with zig instead of the sibling's linker
+              if: matrix.zig_sibling != ''
+              run: |
+                  printf '%s\n' "CARGO_BUILD_TARGET=${{ matrix.triple }}" \
+                    "BRANDNEW_ZIG_TARGET=${{ matrix.zig_target }}" >> "$GITHUB_ENV"
+
+            # Targets whose GCC the runner lacks (targets.toml msys2): that MSYS2
+            # environment's gcc, put first on PATH for the linker.
+            - name: Install the MSYS2 linker
+              id: msys2
+              if: matrix.msys2 != ''
+              uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2.35.0
+              with:
+                  msystem: ${{ matrix.msys2 }}
+                  update: false
+                  pacboy: gcc:p
+                  # MINGW32 is deprecated with no replacement for i686 (i686-pc-windows-gnu
+                  # needs its gcc); kept on purpose until MSYS2 drops the packages.
+                  suppress-deprecation-warnings: msystem-mingw32
+
+            - name: Put the MSYS2 linker on PATH
+              if: matrix.msys2 != ''
+              env:
+                  MSYS2_LOCATION: ${{ steps.msys2.outputs.msys2-location }}
+                  MSYSTEM_NAME: ${{ matrix.msys2 }}
+              run: printf '%s\n' "${MSYS2_LOCATION}\\${MSYSTEM_NAME,,}\\bin" >> "$GITHUB_PATH"
+
+            - name: Build
+              id: build
+              run: mise build
+
+            # Old loaders of some families warn on every run about DT_FLAGS_1 bits they
+            # do not know (targets.toml dt_flags_1); the tests below then see a clean stderr.
+            - name: Clear DT_FLAGS_1 bits the oldest loader does not know
+              if: matrix.dt_flags_1 != ''
+              run: mise x -- bun .github/release/build/elf-flags/elf-flags.bun.ts "${{ matrix.dt_flags_1 }}" "target/${{ matrix.triple }}/release/new" "target/${{ matrix.triple }}/release/brandnew"
+
+            # A target's test_runner (targets.toml) runs cargo test where the plain
+            # runner cannot give the tests what they need.
+            - name: Test on the target platform
+              id: test
+              env:
+                  TEST_RUNNER: ${{ matrix.test_runner }}
+              run: |
+                  if [ -n "${BRANDNEW_ZIG_TARGET:-}" ]; then
+                    mise x -- cargo-zigbuild test --release --locked --target "$BRANDNEW_ZIG_TARGET"
+                  elif [ -z "$TEST_RUNNER" ]; then
+                    mise x -- cargo test --release --locked
+                  else
+                    mise x -- bun ".github/release/$TEST_RUNNER" test "${{ matrix.triple }}"
+                  fi
+
+            # Families with old_image_required (targets.toml): the same binaries are tested
+            # again on the oldest supported version, here Android 5.0 (API 21).
+            - name: Swap in the system image of the oldest supported version
+              id: old_image
+              if: matrix.old_image != ''
+              run: mise x -- bun .github/release/test/android-sysimg/android-sysimg.bun.ts "${{ matrix.old_image }}"
+
+            # The runner copies each test binary to a short path and runs it in a new PID
+            # namespace: the Android 5 loader rejects paths of 128+ bytes and its mutexes
+            # deadlock with PID > 65535 (a device has neither).
+            - name: Test on the oldest supported version
+              id: test_old
+              if: matrix.old_image != ''
+              run: mise x -- bun .github/release/test/old-android-runner/old-android-runner.bun.ts test "${{ matrix.triple }}"
+
+            - name: Package
+              run: mise x -- bun .github/release/publish/package/package.bun.ts "${{ matrix.triple }}" "${{ needs.test.outputs.version }}" "target/${{ matrix.triple }}/release" dist
+
+            - name: Upload the archive
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: archive-${{ matrix.triple }}
+                  path: dist/*
+                  if-no-files-found: error
+
+            # Read by .github/release/publish/release-gate/release-gate.bun.ts; written whatever failed before.
+            # With an old_image, test is success only when both test runs passed.
+            - name: Record the result
+              if: always()
+              env:
+                  OLD_IMAGE: ${{ matrix.old_image }}
+                  TEST: ${{ steps.test.outcome }}
+                  TEST_OLD: ${{ steps.test_old.outcome }}
+              run: |
+                  if [ -z "$OLD_IMAGE" ]; then
+                    test_outcome="$TEST"
+                  elif [ "$TEST" = success ] && [ "$TEST_OLD" = success ]; then
+                    test_outcome=success
+                  else
+                    test_outcome=failure
+                  fi
+                  mkdir -p results
+                  printf '{"triple":"%s","build":"%s","test":"%s"}\n' \
+                    "${{ matrix.triple }}" "${{ steps.build.outcome }}" "$test_outcome" \
+                    > "results/result-${{ matrix.triple }}.json"
+
+            - name: Upload the result
+              if: always()
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: result-${{ matrix.triple }}
+                  path: results/result-${{ matrix.triple }}.json
+                  if-no-files-found: error
+
+    # Targets built here with a toolchain image and tested in a virtual machine of their
+    # OS: the BSDs, illumos, Solaris, Redox.
+    vm:
+        name: ${{ matrix.triple }}
+        needs: test
+        if: needs.test.outputs.vm != '[]'
+        runs-on: ${{ matrix.runner }}
+        timeout-minutes: 120
+        strategy:
+            fail-fast: false
+            matrix:
+                include: ${{ fromJSON(needs.test.outputs.vm) }}
+        env:
+            BRANDNEW_EXPECT_OS: ${{ matrix.os }}
+            BRANDNEW_EXPECT_ARCH: ${{ matrix.arch }}
+            MISE_AUTO_INSTALL: 'false'
+            # Tier 3 targets have no prebuilt std: this nightly builds it.
+            # renovate: datasource=rust-version depName=rust-nightly versioning=rust-release-channel
+            NIGHTLY: nightly-2026-12-22
+            # Its release also fixes the guest images it downloads.
+            # renovate: datasource=pypi depName=anyvm.py
+            ANYVM_VERSION: 0.7.9
+            # renovate: datasource=crate depName=fuse-ufs versioning=semver
+            FUSE_UFS_VERSION: 0.6.0
+            # Reads the disk image of Redox 0.9.0: its release of that time.
+            # renovate: datasource=crate depName=redoxfs versioning=semver
+            REDOXFS_VERSION: 0.6.6
+        steps:
+            - name: Checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+            - name: Install mise
+              uses: ./.github/actions/setup-mise
+              with:
+                  install_args: rust bun
+                  nightly: ${{ matrix.tier == 3 && env.NIGHTLY || '' }}
+
+            # RUST_TOOLCHAIN and BUILD_STD pick the compiler and the std of the steps below.
+            - name: Add the Rust target
+              run: |
+                  if [ "${{ matrix.tier }}" = 3 ]; then
+                    printf '%s\n' "RUST_TOOLCHAIN=$NIGHTLY" "BUILD_STD=-Zbuild-std" >> "$GITHUB_ENV"
+                  else
+                    mise x -- rustup target add "${{ matrix.triple }}"
+                    toolchain="$(mise x -- bash -c 'printf %s "$RUSTUP_TOOLCHAIN"')"
+                    printf '%s\n' "RUST_TOOLCHAIN=$toolchain" "BUILD_STD=" >> "$GITHUB_ENV"
+                  fi
+
+            # One list for every target, so that all jobs share one cache of the packages:
+            # those of single steps below (aria2, fuse3) are in it too.
+            - name: Install the emulators
+              uses: ./.github/actions/apt-install
+              with:
+                  packages: >-
+                      clang lld llvm zstd xz-utils ovmf qemu-utils qemu-system-x86 qemu-system-arm
+                      qemu-efi-aarch64 qemu-system-riscv qemu-efi-riscv64 qemu-system-misc u-boot-qemu
+                      qemu-system-ppc qemu-system-sparc openssh-client
+                      aria2 fuse3 libfuse3-dev pkg-config
+
+            - name: Install the VM manager
+              run: |
+                  sudo chmod o+rw /dev/kvm
+                  pipx install "anyvm.py==$ANYVM_VERSION"
+
+            # A target without a toolchain image: the libraries of the OS image, linked by clang.
+            - name: Restore the libraries of the OS
+              id: sysroot
+              if: matrix.sysroot_image
+              uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                  path: ${{ runner.temp }}/os
+                  key: os-libraries-${{ matrix.sysroot_image.sha512 }}-${{ hashFiles('.github/release/build/freebsd-sysroot/*.ts', '!.github/release/build/freebsd-sysroot/*.test.ts') }}
+
+            - name: Take the libraries from the OS image
+              if: matrix.sysroot_image && steps.sysroot.outputs.cache-hit != 'true'
+              env:
+                  URL: ${{ matrix.sysroot_image.url }}
+                  SHA512: ${{ matrix.sysroot_image.sha512 }}
+              run: |
+                  mise x -- cargo install fuse-ufs --version "$FUSE_UFS_VERSION" --locked --root "$RUNNER_TEMP/fuse-ufs"
+                  PATH="$RUNNER_TEMP/fuse-ufs/bin:$PATH" mise x -- bun .github/release/build/freebsd-sysroot/freebsd-sysroot.bun.ts "$URL" "$SHA512" "$RUNNER_TEMP/os"
+
+            # Saved before the build: a failed test must not cost the slow download again.
+            - name: Save the libraries of the OS
+              if: matrix.sysroot_image && steps.sysroot.outputs.cache-hit != 'true'
+              uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                  path: ${{ runner.temp }}/os
+                  key: ${{ steps.sysroot.outputs.cache-primary-key }}
+
+            - name: Set up clang for the OS
+              if: matrix.sysroot_image
+              env:
+                  TRIPLE: ${{ matrix.triple }}
+              run: |
+                  linker="$RUNNER_TEMP/$TRIPLE-clang"
+                  printf '#!/bin/sh\nexec clang --target=%s-gnueabihf --sysroot=%s -fuse-ld=lld "$@"\n' "$TRIPLE" "$RUNNER_TEMP/os/sysroot" > "$linker"
+                  chmod +x "$linker"
+                  name="${TRIPLE^^}"
+                  printf '%s\n' "CARGO_TARGET_${name//-/_}_LINKER=$linker" "BRANDNEW_ROOT_TGZ=$RUNNER_TEMP/os/root.tgz" >> "$GITHUB_ENV"
+
+            # The image keeps the toolchain in /<triple>; it works from any directory. Its bin
+            # stays off PATH: some images bring their own old cargo and rustc.
+            - name: Set up the cross toolchain
+              if: matrix.toolchain_image
+              env:
+                  IMAGE: ${{ matrix.toolchain_image }}
+                  TRIPLE: ${{ matrix.triple }}
+                  STATIC_LINK: ${{ matrix.static_link }}
+                  LIBC_URL: ${{ matrix.libc_image.url }}
+                  LIBC_SHA256: ${{ matrix.libc_image.sha256 }}
+              run: |
+                  id="$(docker create "$IMAGE")"
+                  docker cp "$id:/$TRIPLE" "$RUNNER_TEMP/toolchain"
+                  docker rm "$id"
+                  bin="$RUNNER_TEMP/toolchain/bin"
+                  if [ -e "$bin/$TRIPLE-gcc" ]; then
+                    linker="$bin/$TRIPLE-gcc"
+                  elif [ -e "$bin/$TRIPLE-clang" ]; then
+                    linker="$bin/$TRIPLE-clang"
+                  else
+                    echo "::error::no $TRIPLE-gcc or $TRIPLE-clang in $IMAGE"
+                    exit 1
+                  fi
+                  name="${TRIPLE^^}"
+                  printf '%s\n' "CARGO_TARGET_${name//-/_}_LINKER=$linker" >> "$GITHUB_ENV"
+                  sysroot="$RUNNER_TEMP/toolchain/$TRIPLE"
+                  printf '%s\n' "BRANDNEW_SYSROOT=$sysroot" >> "$GITHUB_ENV"
+                  if [ "$STATIC_LINK" = true ]; then
+                    # Without the links of sysroot-libs.bun.ts the linker finds only lib*.a.
+                    printf '%s\n' "CARGO_TARGET_${name//-/_}_RUSTFLAGS=-Crelocation-model=static -Clink-arg=-Wl,--no-dynamic-linker" >> "$GITHUB_ENV"
+                  else
+                    mise x -- bun .github/release/build/sysroot-libs/sysroot-libs.bun.ts "$sysroot"
+                  fi
+                  if [ -n "$LIBC_URL" ]; then
+                    mise x -- cargo install redoxfs --version "$REDOXFS_VERSION" --locked --bin redoxfs --root "$RUNNER_TEMP/redoxfs"
+                    PATH="$RUNNER_TEMP/redoxfs/bin:$PATH" mise x -- bun .github/release/build/redox-libc/redox-libc.bun.ts "$linker" "$LIBC_URL" "$LIBC_SHA256"
+                  fi
+
+            - name: Build
+              id: build
+              run: |
+                  read -ra std <<< "$BUILD_STD"
+                  mise x -- env RUSTUP_TOOLCHAIN="$RUST_TOOLCHAIN" cargo build --release --locked "${std[@]}" --target "${{ matrix.triple }}"
+
+            - name: Test on the target platform
+              id: test
+              env:
+                  VM: ${{ toJSON(matrix.vm) }}
+                  # AnyVM lists releases through the GitHub API to find an image that its default
+                  # release lacks; without a token the limit is 60 requests an hour per runner IP.
+                  GITHUB_TOKEN: ${{ github.token }}
+              run: mise x -- env RUSTUP_TOOLCHAIN="$RUST_TOOLCHAIN" bun .github/release/test/vm-tests/vm-tests.bun.ts "${{ matrix.triple }}" "$VM"
+
+            - name: Package
+              run: mise x -- bun .github/release/publish/package/package.bun.ts "${{ matrix.triple }}" "${{ needs.test.outputs.version }}" "target/${{ matrix.triple }}/release" dist
+
+            - name: Upload the archive
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: archive-${{ matrix.triple }}
+                  path: dist/*
+                  if-no-files-found: error
+
+            # Read by .github/release/publish/release-gate/release-gate.bun.ts; written whatever failed before.
+            - name: Record the result
+              if: always()
+              run: |
+                  mkdir -p results
+                  printf '{"triple":"%s","build":"%s","test":"%s"}\n' \
+                    "${{ matrix.triple }}" "${{ steps.build.outcome }}" "${{ steps.test.outcome }}" \
+                    > "results/result-${{ matrix.triple }}.json"
+
+            - name: Upload the result
+              if: always()
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: result-${{ matrix.triple }}
+                  path: results/result-${{ matrix.triple }}.json
+                  if-no-files-found: error
+
+    # Cygwin programs: built with Cygwin's own gcc and tested on Windows with its DLL.
+    cygwin:
+        name: ${{ matrix.triple }}
+        needs: test
+        if: needs.test.outputs.cygwin != '[]'
+        runs-on: ${{ matrix.runner }}
+        timeout-minutes: 60
+        strategy:
+            fail-fast: false
+            matrix:
+                include: ${{ fromJSON(needs.test.outputs.cygwin) }}
+        env:
+            BRANDNEW_EXPECT_OS: ${{ matrix.os }}
+            BRANDNEW_EXPECT_ARCH: ${{ matrix.arch }}
+            MISE_AUTO_INSTALL: 'false'
+            # No prebuilt std for this target: this nightly builds it.
+            # renovate: datasource=rust-version depName=rust-nightly versioning=rust-release-channel
+            NIGHTLY: nightly-2026-12-22
+        steps:
+            - name: Checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+            - name: Install mise
+              uses: ./.github/actions/setup-mise
+              with:
+                  install_args: rust bun
+                  nightly: ${{ env.NIGHTLY }}
+
+            # Off PATH: its bash, tar and others would replace those of the runner.
+            - name: Install Cygwin
+              id: cygwin
+              uses: cygwin/cygwin-install-action@5a1b0cd107181fa6bb6bf3f90d500f4fb3132f18 # v7
+              with:
+                  packages: gcc-core
+                  add-to-path: 'false'
+
+            - name: Set the linker
+              env:
+                  ROOT: ${{ steps.cygwin.outputs.root }}
+                  TRIPLE: ${{ matrix.triple }}
+              run: |
+                  name="${TRIPLE^^}"
+                  printf '%s\n' "CARGO_TARGET_${name//-/_}_LINKER=$ROOT\\bin\\$TRIPLE-gcc.exe" >> "$GITHUB_ENV"
+                  printf '%s\n' "CYGWIN_BIN=$(cygpath -u "$ROOT")/bin" >> "$GITHUB_ENV"
+
+            # Cygwin's directory first: gcc finds its assembler and linker there, and the
+            # built programs cygwin1.dll.
+            - name: Build
+              id: build
+              run: PATH="$CYGWIN_BIN:$PATH" mise x -- cargo "+$NIGHTLY" build --release --locked -Zbuild-std --target "${{ matrix.triple }}"
+
+            - name: Test on the target platform
+              id: test
+              run: PATH="$CYGWIN_BIN:$PATH" mise x -- cargo "+$NIGHTLY" test --release --locked -Zbuild-std --target "${{ matrix.triple }}"
+
+            - name: Package
+              run: mise x -- bun .github/release/publish/package/package.bun.ts "${{ matrix.triple }}" "${{ needs.test.outputs.version }}" "target/${{ matrix.triple }}/release" dist
+
+            - name: Upload the archive
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: archive-${{ matrix.triple }}
+                  path: dist/*
+                  if-no-files-found: error
+
+            # Read by .github/release/publish/release-gate/release-gate.bun.ts; written whatever failed before.
+            - name: Record the result
+              if: always()
+              run: |
+                  mkdir -p results
+                  printf '{"triple":"%s","build":"%s","test":"%s"}\n' \
+                    "${{ matrix.triple }}" "${{ steps.build.outcome }}" "${{ steps.test.outcome }}" \
+                    > "results/result-${{ matrix.triple }}.json"
+
+            - name: Upload the result
+              if: always()
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: result-${{ matrix.triple }}
+                  path: results/result-${{ matrix.triple }}.json
+                  if-no-files-found: error
+
+    # OpenHarmony: built with its SDK and tested in the Oniro emulator image.
+    ohos:
+        name: ${{ matrix.triple }}
+        needs: test
+        if: needs.test.outputs.ohos != '[]'
+        runs-on: ${{ matrix.runner }}
+        timeout-minutes: 60
+        strategy:
+            fail-fast: false
+            matrix:
+                include: ${{ fromJSON(needs.test.outputs.ohos) }}
+        env:
+            BRANDNEW_EXPECT_OS: ${{ matrix.os }}
+            BRANDNEW_EXPECT_ARCH: ${{ matrix.arch }}
+            MISE_AUTO_INSTALL: 'false'
+            # renovate: datasource=custom.oniro-emulator depName=eclipse-oniro4openharmony/device_board_oniro
+            ONIRO_VERSION: v7.0.6
+            ONIRO_SHA256: a77a7c29b4a9fff3882906d13448c58bf895b51b72344ebe2866f7d33af2c744
+        steps:
+            - name: Checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+            - name: Install mise
+              uses: ./.github/actions/setup-mise
+              with:
+                  install_args: rust bun
+
+            - name: Add the Rust target
+              run: mise x -- rustup target add "${{ matrix.triple }}"
+
+            - name: Install the OpenHarmony SDK
+              id: sdk
+              uses: openharmony-rs/setup-ohos-sdk@b312caf8a43bb836aa24c08f65f97e1f09a89cad # v1.0.1
+              with:
+                  version: '7.0'
+                  components: native;toolchains
+
+            - name: Set the linker
+              env:
+                  SDK: ${{ steps.sdk.outputs.ohos-base-sdk-home }}
+                  TRIPLE: ${{ matrix.triple }}
+              run: |
+                  linker="$RUNNER_TEMP/$TRIPLE-clang"
+                  target="${TRIPLE/-unknown/}"
+                  printf '%s\n' '#!/bin/sh' "exec '$SDK/native/llvm/bin/clang' --target=$target --sysroot='$SDK/native/sysroot' -D__MUSL__ \"\$@\"" > "$linker"
+                  chmod +x "$linker"
+                  name="${TRIPLE^^}"
+                  printf '%s\n' "CARGO_TARGET_${name//-/_}_LINKER=$linker" >> "$GITHUB_ENV"
+                  printf '%s\n' "$SDK/toolchains" >> "$GITHUB_PATH"
+
+            - name: Install the emulator
+              uses: ./.github/actions/apt-install
+              with:
+                  packages: qemu-system-x86
+
+            # Not cached: GitHub sends the release as fast as it would the cache.
+            - name: Download the emulator image
+              run: |
+                  sudo chmod o+rw /dev/kvm
+                  curl -fsSL -o "$RUNNER_TEMP/oniro.zip" "https://github.com/eclipse-oniro4openharmony/device_board_oniro/releases/download/$ONIRO_VERSION/oniro_emulator.zip"
+                  echo "$ONIRO_SHA256  $RUNNER_TEMP/oniro.zip" | sha256sum --check
+                  unzip -q "$RUNNER_TEMP/oniro.zip" -d "$RUNNER_TEMP/oniro"
+                  rm "$RUNNER_TEMP/oniro.zip"
+
+            - name: Build
+              id: build
+              run: mise x -- cargo build --release --locked --target "${{ matrix.triple }}"
+
+            - name: Test on the target platform
+              id: test
+              run: mise x -- bun .github/release/test/ohos-tests/ohos-tests.bun.ts "${{ matrix.triple }}" "$RUNNER_TEMP/oniro/images"
+
+            - name: Package
+              run: mise x -- bun .github/release/publish/package/package.bun.ts "${{ matrix.triple }}" "${{ needs.test.outputs.version }}" "target/${{ matrix.triple }}/release" dist
+
+            - name: Upload the archive
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: archive-${{ matrix.triple }}
+                  path: dist/*
+                  if-no-files-found: error
+
+            # Read by .github/release/publish/release-gate/release-gate.bun.ts; written whatever failed before.
+            - name: Record the result
+              if: always()
+              run: |
+                  mkdir -p results
+                  printf '{"triple":"%s","build":"%s","test":"%s"}\n' \
+                    "${{ matrix.triple }}" "${{ steps.build.outcome }}" "${{ steps.test.outcome }}" \
+                    > "results/result-${{ matrix.triple }}.json"
+
+            - name: Upload the result
+              if: always()
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: result-${{ matrix.triple }}
+                  path: results/result-${{ matrix.triple }}.json
+                  if-no-files-found: error
+
+    # Fuchsia: built with its SDK and tested in the SDK's emulator.
+    fuchsia:
+        name: ${{ matrix.triple }}
+        needs: test
+        if: needs.test.outputs.fuchsia != '[]'
+        runs-on: ${{ matrix.runner }}
+        timeout-minutes: 60
+        strategy:
+            fail-fast: false
+            matrix:
+                include: ${{ fromJSON(needs.test.outputs.fuchsia) }}
+        env:
+            BRANDNEW_EXPECT_OS: ${{ matrix.os }}
+            BRANDNEW_EXPECT_ARCH: ${{ matrix.arch }}
+            MISE_AUTO_INSTALL: 'false'
+            # Also the version of the system image the tests run on.
+            # renovate: datasource=custom.fuchsia-sdk depName=fuchsia-sdk versioning=loose
+            FUCHSIA_VERSION: 34.20261222.4.1
+        steps:
+            - name: Checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+            - name: Install mise
+              uses: ./.github/actions/setup-mise
+              with:
+                  install_args: rust bun
+
+            - name: Add the Rust target
+              run: mise x -- rustup target add "${{ matrix.triple }}"
+
+            # Of the 8.5 GB only the libraries of the target, ffx with the subcommands used
+            # here, and QEMU with the tools that prepare its images.
+            - name: Install the Fuchsia SDK
+              env:
+                  ARCH: ${{ matrix.arch == 'x86_64' && 'x64' || 'arm64' }}
+                  TRIPLE: ${{ matrix.triple }}
+              run: |
+                  sdk="$RUNNER_TEMP/fuchsia-sdk"
+                  mkdir "$sdk"
+                  curl -fsSL "https://storage.googleapis.com/fuchsia/development/$FUCHSIA_VERSION/sdk/linux-amd64/core.tar.gz" |
+                    tar -xz -C "$sdk" --wildcards meta version_history.json \
+                      "arch/$ARCH/sysroot" "arch/$ARCH/lib" "arch/$ARCH/dist/libfdio.so" \
+                      'tools/x64/*-meta.json' tools/x64/{ffx,cmc,zbi,fvm} tools/x64/qemu_internal \
+                      'tools/x64/ffx_tools/ffx-'{emu,package,product,repository,test}'*' tools/qemu_uefi_internal
+                  name="${TRIPLE^^}"
+                  printf '%s\n' "FUCHSIA_SDK=$sdk" "FUCHSIA_ARCH=$ARCH" \
+                    "CARGO_TARGET_${name//-/_}_RUSTFLAGS=-Lnative=$sdk/arch/$ARCH/sysroot/lib -Lnative=$sdk/arch/$ARCH/lib -Clink-arg=--sysroot=$sdk/arch/$ARCH/sysroot" >> "$GITHUB_ENV"
+
+            - name: Download the system image
+              run: |
+                  sudo chmod o+rw /dev/kvm
+                  ffx=("$FUCHSIA_SDK/tools/x64/ffx" --isolate-dir "$RUNNER_TEMP/ffx")
+                  "${ffx[@]}" config analytics disable
+                  "${ffx[@]}" --machine json product lookup "minimal.$FUCHSIA_ARCH" "$FUCHSIA_VERSION" \
+                    --base-url "gs://fuchsia/development/$FUCHSIA_VERSION" > "$RUNNER_TEMP/lookup.json"
+                  "${ffx[@]}" product download "$(jq -er .transfer_manifest_url "$RUNNER_TEMP/lookup.json")" "$RUNNER_TEMP/fuchsia-image"
+
+            - name: Build
+              id: build
+              run: mise x -- cargo build --release --locked --target "${{ matrix.triple }}"
+
+            - name: Test on the target platform
+              id: test
+              run: mise x -- bun .github/release/test/fuchsia-tests/fuchsia-tests.bun.ts "${{ matrix.triple }}" "$FUCHSIA_SDK" "$RUNNER_TEMP/fuchsia-image"
+
+            - name: Package
+              run: mise x -- bun .github/release/publish/package/package.bun.ts "${{ matrix.triple }}" "${{ needs.test.outputs.version }}" "target/${{ matrix.triple }}/release" dist
+
+            - name: Upload the archive
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: archive-${{ matrix.triple }}
+                  path: dist/*
+                  if-no-files-found: error
+
+            # Read by .github/release/publish/release-gate/release-gate.bun.ts; written whatever failed before.
+            - name: Record the result
+              if: always()
+              run: |
+                  mkdir -p results
+                  printf '{"triple":"%s","build":"%s","test":"%s"}\n' \
+                    "${{ matrix.triple }}" "${{ steps.build.outcome }}" "${{ steps.test.outcome }}" \
+                    > "results/result-${{ matrix.triple }}.json"
+
+            - name: Upload the result
+              if: always()
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: result-${{ matrix.triple }}
+                  path: results/result-${{ matrix.triple }}.json
+                  if-no-files-found: error
+
+    release:
+        name: Move main, release
+        needs: [test, sct, vm, cygwin, ohos, fuchsia]
+        # Runs after failed target jobs too: the gate decides, from their results.
+        if: always() && needs.test.result == 'success'
+        runs-on: ubuntu-26.04
+        permissions:
+            contents: write
+        env:
+            # Only the tools this job uses: no tool appears later on its own (mise x and
+            # mise run would install it, running its postinstall downloads).
+            MISE_AUTO_INSTALL: 'false'
+        steps:
+            # Pushing through the deploy key, not GITHUB_TOKEN: GitHub refuses a
+            # GITHUB_TOKEN push that brings changes to .github/workflows/.
+            - name: Checkout the tested commit
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  fetch-depth: 0
+                  ref: ${{ github.sha }}
+                  ssh-key: ${{ secrets.RELEASE_SSH_KEY }}
+
+            - name: Install mise
+              uses: ./.github/actions/setup-mise
+              with:
+                  install_args: bun
+
+            - name: Download the target results
+              uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  pattern: result-*
+                  path: results
+                  merge-multiple: true
+
+            - name: Download the archives
+              uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  pattern: archive-*
+                  path: dist
+                  merge-multiple: true
+
+            # Fails when a target outside non-blocking.toml failed or reported nothing.
+            - name: Release gate
+              run: mise x -- bun .github/release/publish/release-gate/release-gate.bun.ts results "$RUNNER_TEMP/gate-notes.md" "$RUNNER_TEMP/publish.txt"
+
+            - name: Collect the release assets
+              run: mise x -- bun .github/release/publish/assets/assets.bun.ts "${{ needs.test.outputs.version }}" "$RUNNER_TEMP/publish.txt" dist "$RUNNER_TEMP/assets"
+
+            # The release notes are the message of the release commit, plus the
+            # targets the gate left out.
+            - name: Upload the release as a draft
+              env:
+                  GH_REPO: ${{ github.repository }}
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  git log -1 --format=%B > "$RUNNER_TEMP/notes.md"
+                  cat "$RUNNER_TEMP/gate-notes.md" >> "$RUNNER_TEMP/notes.md"
+                  mise x -- bun .github/release/publish/github-release/upload-draft.bun.ts "${{ needs.test.outputs.tag }}" "brandnew ${{ needs.test.outputs.version }}" "$RUNNER_TEMP/notes.md" "$RUNNER_TEMP/assets"
+
+            # A commit on top of main fast-forwards it, the single commit of a
+            # republish replaces it. If main moved during the run, nothing is pushed.
+            - name: Push main and tag
+              run: |
+                  git remote set-url origin "git@github.com:${GITHUB_REPOSITORY}.git"
+                  mise x -- bun .github/release/publish/push-main/push-main.bun.ts "${{ needs.test.outputs.tag }}" "${{ needs.test.outputs.main }}"
+
+            - name: Publish the draft in place of the old release
+              env:
+                  GH_REPO: ${{ github.repository }}
+                  GH_TOKEN: ${{ github.token }}
+              run: mise x -- bun .github/release/publish/github-release/publish-draft.bun.ts "${{ needs.test.outputs.tag }}"

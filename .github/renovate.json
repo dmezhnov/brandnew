@@ -1,0 +1,107 @@
+{
+    "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+    "baseBranchPatterns": ["test"],
+    "extends": [
+        "config:recommended",
+        "helpers:pinGitHubActionDigests",
+        ":disableDependencyDashboard"
+    ],
+    "customDatasources": {
+        "trunk-cli": {
+            "description": "The trunk CLI is published on trunk.io only; /releases/latest is YAML with a version field",
+            "defaultRegistryUrlTemplate": "https://trunk.io/releases/latest",
+            "format": "yaml",
+            "transformTemplates": ["{\"releases\": [{\"version\": version}]}"]
+        },
+        "fuchsia-sdk": {
+            "description": "The newest Fuchsia SDK: a file with nothing but its version",
+            "defaultRegistryUrlTemplate": "https://storage.googleapis.com/fuchsia/development/LATEST_LINUX",
+            "format": "plain"
+        },
+        "oniro-emulator": {
+            "description": "Releases of the Oniro emulator with the SHA-256 GitHub reports. Not github-release-attachments: it downloads every 900 MB file to hash it",
+            "defaultRegistryUrlTemplate": "https://api.github.com/repos/{{packageName}}/releases",
+            "transformTemplates": [
+                "{\"releases\": [$[assets[name=\"oniro_emulator.zip\"].digest].{\"version\": tag_name, \"releaseTimestamp\": published_at, \"digest\": $substringAfter(assets[name=\"oniro_emulator.zip\"].digest, \"sha256:\")}]}"
+            ]
+        }
+    },
+    "customManagers": [
+        {
+            "description": "trunk CLI version in trunk.yaml",
+            "customType": "regex",
+            "managerFilePatterns": ["/(^|/)\\.trunk/trunk\\.yaml$/"],
+            "matchStrings": ["\\ncli:\\n\\s+version: (?<currentValue>\\S+)"],
+            "depNameTemplate": "trunk-cli",
+            "datasourceTemplate": "custom.trunk-cli"
+        },
+        {
+            "description": "trunk plugin source ref",
+            "customType": "regex",
+            "managerFilePatterns": ["/(^|/)\\.trunk/trunk\\.yaml$/"],
+            "matchStrings": [
+                "ref: (?<currentValue>\\S+)\\n\\s+uri: https://github\\.com/(?<depName>[^\\s]+)"
+            ],
+            "datasourceTemplate": "github-tags"
+        },
+        {
+            "description": "Linters and runtimes in trunk.yaml, by where each is published",
+            "customType": "regex",
+            "managerFilePatterns": ["/(^|/)\\.trunk/trunk\\.yaml$/"],
+            "matchStrings": [
+                "- (?<depName>actionlint)@(?<currentValue>\\S+)",
+                "- (?<depName>yamllint)@(?<currentValue>\\S+)",
+                "- (?<depName>taplo)@(?<currentValue>\\S+)",
+                "- (?<depName>osv-scanner)@(?<currentValue>\\S+)",
+                "- (?<depName>trufflehog)@(?<currentValue>\\S+)",
+                "- (?<depName>node)@(?<currentValue>\\S+)",
+                "- (?<depName>python)@(?<currentValue>\\S+)"
+            ],
+            "matchStringsStrategy": "any",
+            "datasourceTemplate": "{{#if (equals depName 'yamllint')}}pypi{{else if (equals depName 'node')}}node-version{{else if (equals depName 'python')}}python-version{{else}}github-releases{{/if}}",
+            "packageNameTemplate": "{{#if (equals depName 'actionlint')}}kjanat/actionlint{{else if (equals depName 'taplo')}}tamasfe/taplo{{else if (equals depName 'osv-scanner')}}google/osv-scanner{{else if (equals depName 'trufflehog')}}trufflesecurity/trufflehog{{else}}{{depName}}{{/if}}",
+            "extractVersionTemplate": "{{#if (or (equals depName 'osv-scanner') (equals depName 'trufflehog') (equals depName 'actionlint'))}}^v(?<version>.+)${{else}}^(?<version>.+)${{/if}}"
+        },
+        {
+            "description": "Versions in publish.yml marked with a renovate comment, with the SHA-256 of the file on the next line, if any",
+            "customType": "regex",
+            "managerFilePatterns": ["/^\\.github/workflows/publish\\.yml$/"],
+            "matchStrings": [
+                "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)( versioning=(?<versioning>\\S+))?\\n\\s+\\w+: (?<currentValue>\\S+)(\\n\\s+\\w+_SHA256: (?<currentDigest>[a-f0-9]{64}))?"
+            ]
+        },
+        {
+            "description": "Toolchain images in targets.toml: the tag names the OS version, only the digest moves",
+            "customType": "regex",
+            "managerFilePatterns": ["/^\\.github/release/targets\\.toml$/"],
+            "matchStrings": [
+                "toolchain_image = \"(?<depName>[^:\"]+):(?<currentValue>[^@\"]+)@(?<currentDigest>sha256:[a-f0-9]{64})\""
+            ],
+            "datasourceTemplate": "docker"
+        }
+    ],
+    "packageRules": [
+        {
+            "description": "typescript-eslint supports TypeScript below 6.1",
+            "matchPackageNames": ["typescript"],
+            "allowedVersions": "<6.1.0"
+        },
+        {
+            "description": "Several builds a day",
+            "matchPackageNames": ["fuchsia-sdk"],
+            "schedule": ["* 0-3 1 * *"]
+        },
+        {
+            "description": "One PR for all toolchain images; never another tag",
+            "matchPackageNames": ["ghcr.io/taiki-e/rust-cross-toolchain"],
+            "matchUpdateTypes": ["major", "minor", "patch"],
+            "enabled": false
+        },
+        {
+            "description": "One PR for the digests of all toolchain images",
+            "matchPackageNames": ["ghcr.io/taiki-e/rust-cross-toolchain"],
+            "matchUpdateTypes": ["digest"],
+            "groupName": "cross toolchain images"
+        }
+    ]
+}
