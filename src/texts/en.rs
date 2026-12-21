@@ -1,0 +1,57 @@
+use super::messages::Messages;
+
+/// English.
+pub(crate) const EN: Messages = Messages {
+    created: "created {path}",
+    exists: "exists  {path}",
+    failed: "failed  {path}: {reason}",
+
+    already_exists_as: "already exists as {kind}",
+    directory: "a directory",
+    file: "a file",
+    special_file: "a special file",
+    link_to_directory: "a link to a directory",
+    link_to_file: "a link to a file",
+    link_to_special_file: "a link to a special file",
+    broken_link: "a broken link",
+    link: "a link",
+
+    is_not_a_directory: "{path} is not a directory",
+    is_a_broken_link: "{path} is a broken link",
+    leads_to_itself: "{path} is a link that leads to itself",
+
+    empty_path: "empty path",
+    name_too_long: "name too long",
+    forbidden_characters: "name has characters that are not allowed here",
+    path_too_long: "path too long",
+    path_not_found: "path not found",
+    part_not_a_directory: "a part of the path is not a directory",
+    already_exists: "already exists",
+    permission_denied: "permission denied",
+    no_space: "no space left on the disk",
+    quota_exceeded: "disk quota exceeded",
+    read_only: "the file system is read-only",
+    too_many_directories: "too many directories inside one directory",
+    in_use: "the path is in use",
+    not_supported: "the file system does not support this",
+    no_memory: "not enough memory",
+    no_network: "the network disk does not respond",
+    unexpected_error: "unexpected system error {number}",
+
+    error: "error:",
+    tip: "tip:",
+    unexpected_option: "unexpected argument '{option}' found",
+    option_as_path: "to pass '{option}' as a value, use '{escaped}'",
+    unexpected_value: "unexpected value '{value}' for '{option}' found; no more were expected",
+    help_with_version: "the argument '{version}' cannot be used with '{help}'",
+    more_information: "For more information, try '{help}'.",
+
+    about: "Create new files and directories. A path ending in '/' is a directory, any other path an empty file; missing parent directories are created.",
+    usage: "Usage:",
+    paths: "<PATH>...",
+    arguments: "Arguments:",
+    about_paths: "Paths to create, e.g. notes.txt src/lib/ a/b/c.md",
+    options: "Options:",
+    about_help: "Print help",
+    about_version: "Print version",
+};
