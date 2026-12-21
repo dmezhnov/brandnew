@@ -1,0 +1,93 @@
+name: Target (vm, min)
+
+# The targets of target-vm.yml in a virtual machine with the oldest supported version of
+# their OS: the programs of the release archive and the tests built there.
+on:
+    workflow_call:
+        inputs:
+            entry:
+                description: The entry of the target in the output of .github/release/plan/plan.bun.ts, as JSON
+                type: string
+                required: true
+
+permissions:
+    contents: read
+
+defaults:
+    run:
+        shell: bash
+
+jobs:
+    ci:
+        runs-on: ${{ fromJSON(inputs.entry).runner }}
+        timeout-minutes: 90
+        env:
+            # Only the tools this job uses: no tool appears later on its own (mise x and
+            # mise run would install it, running its postinstall downloads).
+            MISE_AUTO_INSTALL: 'false'
+            # Its release also fixes the guest images it downloads.
+            # renovate: datasource=pypi depName=anyvm.py
+            ANYVM_VERSION: 0.8.0
+        steps:
+            - name: Checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+            - name: Download the tests and the archive
+              id: tests
+              uses: ./.github/actions/fetch-tests
+              with:
+                  triple: ${{ fromJSON(inputs.entry).triple }}
+
+            - name: Install mise
+              if: steps.tests.outputs.present == 'true'
+              uses: ./.github/actions/setup-mise
+              with:
+                  install_args: bun
+
+            # The list of target-vm.yml, so that all jobs share one cache of the packages.
+            - name: Install the emulators
+              if: steps.tests.outputs.present == 'true'
+              uses: ./.github/actions/apt-install
+              with:
+                  packages: >-
+                      clang lld llvm zstd xz-utils ovmf qemu-utils qemu-system-x86 qemu-system-arm
+                      qemu-efi-aarch64 qemu-system-riscv qemu-efi-riscv64 qemu-system-misc u-boot-qemu
+                      qemu-system-ppc qemu-system-sparc openssh-client
+                      aria2 fuse3 libfuse3-dev pkg-config xorriso
+
+            - name: Install the VM manager
+              if: steps.tests.outputs.present == 'true'
+              run: |
+                  sudo chmod o+rw /dev/kvm
+                  pipx install "anyvm.py==$ANYVM_VERSION"
+
+            - name: Test on the oldest supported version
+              id: test
+              if: steps.tests.outputs.present == 'true'
+              # A downgrade of the guest comes before the tests.
+              timeout-minutes: 45
+              env:
+                  VM: ${{ toJSON(fromJSON(inputs.entry).old_vm) }}
+                  # AnyVM lists releases through the GitHub API to find an image that its default
+                  # release lacks; without a token the limit is 60 requests an hour per runner IP.
+                  GITHUB_TOKEN: ${{ github.token }}
+              run: mise x -- bun .github/release/test/vm-tests/vm-tests.bun.ts "${{ fromJSON(inputs.entry).triple }}" "$VM" tests/tests.tar.gz dist/*.tar.gz
+
+            # Read by .github/release/publish/release-gate/release-gate.bun.ts, for which a target
+            # without a result has failed.
+            - name: Record the result
+              if: ${{ always() && steps.tests.outputs.present == 'true' }}
+              env:
+                  TEST: ${{ steps.test.outcome }}
+              run: |
+                  mkdir -p results
+                  printf '{"triple":"%s","test":"%s"}\n' "${{ fromJSON(inputs.entry).triple }}" "$TEST" \
+                    > "results/min-${{ fromJSON(inputs.entry).triple }}.json"
+
+            - name: Upload the result
+              if: ${{ always() && steps.tests.outputs.present == 'true' }}
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: result-min-${{ fromJSON(inputs.entry).triple }}
+                  path: results/min-${{ fromJSON(inputs.entry).triple }}.json
+                  if-no-files-found: error
