@@ -1,0 +1,21 @@
+[package]
+name = "brandnew"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Create new files and directories in one command: `new a/b/c.txt d/`"
+license = "MIT"
+readme = "README.md"
+keywords = ["cli", "touch", "mkdir", "files", "scaffold"]
+categories = ["command-line-utilities", "filesystem"]
+
+[[bin]]
+name = "brandnew"
+path = "src/main.rs"
+
+[[bin]]
+name = "new"
+path = "src/bin/new.rs"
+
+[dependencies]
+clap = { version = "=4.6.10", features = ["derive"] }
