@@ -1,0 +1,22 @@
+import type { VmRoot } from '../../test/vm-tests/vm-root.ts';
+import type { LibcImage } from './libc-image.ts';
+
+export type Target = {
+    triple: string;
+    tier: number;
+    family: string;
+    runner?: string;
+    old_image?: string; // URL of a system image of the oldest supported version
+    msys2?: string; // MSYS2 environment whose gcc links the target (Windows runners)
+    zig_sibling?: string; // supported target the CI action is set up for; zig links
+    zig_glibc?: string; // oldest glibc of a zig-linked gnu target
+    test_runner?: string; // runner script of .github/release that runs cargo test
+    toolchain_image?: string; // image that holds the target's linker and sysroot
+    sysroot_image?: VmRoot; // OS image with the libraries, where no toolchain_image exists
+    vm_arch?: string; // architecture of the VM that tests the target
+    vm_cpu?: string; // QEMU CPU model of that VM
+    vm_libs?: string[]; // sysroot libraries the guest lacks
+    vm_root?: VmRoot; // base set of the target's architecture, for a chroot in the guest
+    static_link?: boolean; // link a fully static program
+    libc_image?: LibcImage; // disk image whose C library replaces the toolchain's
+};

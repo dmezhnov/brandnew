@@ -1,0 +1,169 @@
+name: Target (sct)
+
+# Targets whose cross toolchain and test runner (native, qemu-user, Wine)
+# taiki-e/setup-cross-toolchain-action provides: Linux, Windows, macOS, Android.
+on:
+    workflow_call:
+        inputs:
+            entry:
+                description: The entry of the target in the output of .github/release/plan/plan.bun.ts, as JSON
+                type: string
+                required: true
+            version:
+                description: The version of the package
+                type: string
+                required: true
+
+permissions:
+    contents: read
+
+defaults:
+    run:
+        shell: bash
+
+jobs:
+    ci:
+        runs-on: ${{ fromJSON(inputs.entry).runner }}
+        timeout-minutes: 60
+        env:
+            # Baked into tests/platform.rs at compile time: the test fails when the
+            # binary does not run on the target's platform.
+            BRANDNEW_EXPECT_OS: ${{ fromJSON(inputs.entry).os }}
+            BRANDNEW_EXPECT_ARCH: ${{ fromJSON(inputs.entry).arch }}
+            # Only the tools this job uses: no tool appears later on its own (mise x and
+            # mise run would install it, running its postinstall downloads).
+            MISE_AUTO_INSTALL: 'false'
+        steps:
+            - name: Checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+            - name: Install mise
+              uses: ./.github/actions/setup-mise
+              with:
+                  # rust: crates (its postinstall); no linters here.
+                  install_args: rust bun ${{ fromJSON(inputs.entry).zig_sibling != '' && 'zig github:rust-cross/cargo-zigbuild' || '' }}
+
+            # Into the toolchain pinned in mise.toml, whatever rustup's default is.
+            - name: Add the Rust target
+              run: mise x -- rustup target add "${{ fromJSON(inputs.entry).triple }}"
+
+            # Sets CARGO_BUILD_TARGET, the linker and the test runner of the target; with a
+            # zig_sibling (targets.toml) those of the sibling, corrected in the next step.
+            - name: Set up the cross toolchain
+              uses: taiki-e/setup-cross-toolchain-action@be8cad6b026df20e8391bf21ae06f34a569cf34a # v1.46.1
+              with:
+                  target: ${{ fromJSON(inputs.entry).zig_sibling || fromJSON(inputs.entry).triple }}
+
+            # cargo-zigbuild brings the linker; the kernel runs the binaries through the
+            # QEMU the action registered for the sibling's architecture (binfmt_misc).
+            - name: Build with zig instead of the sibling's linker
+              if: fromJSON(inputs.entry).zig_sibling != ''
+              run: |
+                  printf '%s\n' "CARGO_BUILD_TARGET=${{ fromJSON(inputs.entry).triple }}" \
+                    "BRANDNEW_ZIG_TARGET=${{ fromJSON(inputs.entry).zig_target }}" >> "$GITHUB_ENV"
+
+            # Targets whose GCC the runner lacks (targets.toml msys2): that MSYS2
+            # environment's gcc, put first on PATH for the linker.
+            - name: Install the MSYS2 linker
+              id: msys2
+              if: fromJSON(inputs.entry).msys2 != ''
+              uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2.35.0
+              with:
+                  msystem: ${{ fromJSON(inputs.entry).msys2 }}
+                  update: false
+                  pacboy: gcc:p
+                  # MINGW32 is deprecated with no replacement for i686 (i686-pc-windows-gnu
+                  # needs its gcc); kept on purpose until MSYS2 drops the packages.
+                  suppress-deprecation-warnings: msystem-mingw32
+
+            - name: Put the MSYS2 linker on PATH
+              if: fromJSON(inputs.entry).msys2 != ''
+              env:
+                  MSYS2_LOCATION: ${{ steps.msys2.outputs.msys2-location }}
+                  MSYSTEM_NAME: ${{ fromJSON(inputs.entry).msys2 }}
+              run: printf '%s\n' "${MSYS2_LOCATION}\\${MSYSTEM_NAME,,}\\bin" >> "$GITHUB_PATH"
+
+            - name: Build
+              id: build
+              run: mise build
+
+            - name: Check that the programs need only DLLs of Windows
+              if: contains(fromJSON(inputs.entry).triple, '-windows-')
+              run: mise x -- bun .github/release/build/windows-dlls/windows-dlls.bun.ts "target/${{ fromJSON(inputs.entry).triple }}/release/new.exe" "target/${{ fromJSON(inputs.entry).triple }}/release/brandnew.exe"
+
+            # Old loaders of some families warn on every run about DT_FLAGS_1 bits they
+            # do not know (targets.toml dt_flags_1); the tests below then see a clean stderr.
+            - name: Clear DT_FLAGS_1 bits the oldest loader does not know
+              if: fromJSON(inputs.entry).dt_flags_1 != ''
+              run: mise x -- bun .github/release/build/elf-flags/elf-flags.bun.ts "${{ fromJSON(inputs.entry).dt_flags_1 }}" "target/${{ fromJSON(inputs.entry).triple }}/release/new" "target/${{ fromJSON(inputs.entry).triple }}/release/brandnew"
+
+            # A target's test_runner (targets.toml) runs cargo test where the plain
+            # runner cannot give the tests what they need.
+            - name: Test on the target platform
+              id: test
+              timeout-minutes: 15
+              env:
+                  TEST_RUNNER: ${{ fromJSON(inputs.entry).test_runner }}
+              run: |
+                  if [ -n "${BRANDNEW_ZIG_TARGET:-}" ]; then
+                    mise x -- cargo-zigbuild test --release --locked --target "$BRANDNEW_ZIG_TARGET"
+                  elif [ -z "$TEST_RUNNER" ]; then
+                    mise x -- cargo test --release --locked
+                  else
+                    mise x -- bun ".github/release/$TEST_RUNNER" test "${{ fromJSON(inputs.entry).triple }}"
+                  fi
+
+            # Families with old_image_required (targets.toml): the same binaries are tested
+            # again on the oldest supported version, here Android 5.0 (API 21).
+            - name: Swap in the system image of the oldest supported version
+              id: old_image
+              if: fromJSON(inputs.entry).old_image != ''
+              run: mise x -- bun .github/release/test/android-sysimg/android-sysimg.bun.ts "${{ fromJSON(inputs.entry).old_image }}"
+
+            # The runner copies each test binary to a short path and runs it in a new PID
+            # namespace: the Android 5 loader rejects paths of 128+ bytes and its mutexes
+            # deadlock with PID > 65535 (a device has neither).
+            - name: Test on the oldest supported version
+              id: test_old
+              timeout-minutes: 15
+              if: fromJSON(inputs.entry).old_image != ''
+              run: mise x -- bun .github/release/test/old-android-runner/old-android-runner.bun.ts test "${{ fromJSON(inputs.entry).triple }}"
+
+            - name: Package
+              run: mise x -- bun .github/release/publish/package/package.bun.ts "${{ fromJSON(inputs.entry).triple }}" "${{ inputs.version }}" "target/${{ fromJSON(inputs.entry).triple }}/release" dist
+
+            - name: Upload the archive
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: archive-${{ fromJSON(inputs.entry).triple }}
+                  path: dist/*
+                  if-no-files-found: error
+
+            # Read by .github/release/publish/release-gate/release-gate.bun.ts; written whatever failed before.
+            # With an old_image, test is success only when both test runs passed.
+            - name: Record the result
+              if: always()
+              env:
+                  OLD_IMAGE: ${{ fromJSON(inputs.entry).old_image }}
+                  TEST: ${{ steps.test.outcome }}
+                  TEST_OLD: ${{ steps.test_old.outcome }}
+              run: |
+                  if [ -z "$OLD_IMAGE" ]; then
+                    test_outcome="$TEST"
+                  elif [ "$TEST" = success ] && [ "$TEST_OLD" = success ]; then
+                    test_outcome=success
+                  else
+                    test_outcome=failure
+                  fi
+                  mkdir -p results
+                  printf '{"triple":"%s","build":"%s","test":"%s"}\n' \
+                    "${{ fromJSON(inputs.entry).triple }}" "${{ steps.build.outcome }}" "$test_outcome" \
+                    > "results/result-${{ fromJSON(inputs.entry).triple }}.json"
+
+            - name: Upload the result
+              if: always()
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: result-${{ fromJSON(inputs.entry).triple }}
+                  path: results/result-${{ fromJSON(inputs.entry).triple }}.json
+                  if-no-files-found: error

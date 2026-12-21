@@ -1,0 +1,97 @@
+name: Target (cygwin)
+
+# Cygwin programs: built with Cygwin's own gcc and tested on Windows with its DLL.
+on:
+    workflow_call:
+        inputs:
+            entry:
+                description: The entry of the target in the output of .github/release/plan/plan.bun.ts, as JSON
+                type: string
+                required: true
+            version:
+                description: The version of the package
+                type: string
+                required: true
+
+permissions:
+    contents: read
+
+defaults:
+    run:
+        shell: bash
+
+jobs:
+    ci:
+        runs-on: ${{ fromJSON(inputs.entry).runner }}
+        timeout-minutes: 60
+        env:
+            BRANDNEW_EXPECT_OS: ${{ fromJSON(inputs.entry).os }}
+            BRANDNEW_EXPECT_ARCH: ${{ fromJSON(inputs.entry).arch }}
+            MISE_AUTO_INSTALL: 'false'
+            # No prebuilt std for this target: this nightly builds it.
+            # renovate: datasource=rust-version depName=rust-nightly versioning=rust-release-channel
+            NIGHTLY: nightly-2026-12-26
+        steps:
+            - name: Checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+            - name: Install mise
+              uses: ./.github/actions/setup-mise
+              with:
+                  install_args: rust bun
+                  nightly: ${{ env.NIGHTLY }}
+
+            # Off PATH: its bash, tar and others would replace those of the runner.
+            - name: Install Cygwin
+              id: cygwin
+              uses: cygwin/cygwin-install-action@5a1b0cd107181fa6bb6bf3f90d500f4fb3132f18 # v7
+              with:
+                  packages: gcc-core
+                  add-to-path: 'false'
+
+            - name: Set the linker
+              env:
+                  ROOT: ${{ steps.cygwin.outputs.root }}
+                  TRIPLE: ${{ fromJSON(inputs.entry).triple }}
+              run: |
+                  name="${TRIPLE^^}"
+                  printf '%s\n' "CARGO_TARGET_${name//-/_}_LINKER=$ROOT\\bin\\$TRIPLE-gcc.exe" >> "$GITHUB_ENV"
+                  printf '%s\n' "CYGWIN_BIN=$(cygpath -u "$ROOT")/bin" >> "$GITHUB_ENV"
+
+            # Cygwin's directory first: gcc finds its assembler and linker there, and the
+            # built programs cygwin1.dll.
+            - name: Build
+              id: build
+              run: PATH="$CYGWIN_BIN:$PATH" mise x -- cargo "+$NIGHTLY" build --release --locked -Zbuild-std --target "${{ fromJSON(inputs.entry).triple }}"
+
+            - name: Test on the target platform
+              id: test
+              timeout-minutes: 15
+              run: PATH="$CYGWIN_BIN:$PATH" mise x -- cargo "+$NIGHTLY" test --release --locked -Zbuild-std --target "${{ fromJSON(inputs.entry).triple }}"
+
+            - name: Package
+              run: mise x -- bun .github/release/publish/package/package.bun.ts "${{ fromJSON(inputs.entry).triple }}" "${{ inputs.version }}" "target/${{ fromJSON(inputs.entry).triple }}/release" dist
+
+            - name: Upload the archive
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: archive-${{ fromJSON(inputs.entry).triple }}
+                  path: dist/*
+                  if-no-files-found: error
+
+            # Read by .github/release/publish/release-gate/release-gate.bun.ts; written whatever failed before.
+            - name: Record the result
+              if: always()
+              run: |
+                  mkdir -p results
+                  printf '{"triple":"%s","build":"%s","test":"%s"}\n' \
+                    "${{ fromJSON(inputs.entry).triple }}" "${{ steps.build.outcome }}" "${{ steps.test.outcome }}" \
+                    > "results/result-${{ fromJSON(inputs.entry).triple }}.json"
+
+            - name: Upload the result
+              if: always()
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: result-${{ fromJSON(inputs.entry).triple }}
+                  path: results/result-${{ fromJSON(inputs.entry).triple }}.json
+                  if-no-files-found: error

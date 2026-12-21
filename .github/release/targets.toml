@@ -1,0 +1,584 @@
+# Every target brandnew is released for: built and tested on its own platform.
+# Scope: Tier 1 and Tier 2 targets with std and an OS command line, plus the Tier 3
+# BSD and Cygwin targets (https://doc.rust-lang.org/rustc/platform-support.html).
+# Tier 3 targets build with the pinned nightly and -Zbuild-std; the rest with stable.
+# family: how the target is tested (native runner, VM, emulator).
+# job: the workflow .github/workflows/target-<job>.yml that builds and tests a target of the family (sct = taiki-e/setup-cross-toolchain-action). After a change of the targets or of this field: mise run target-jobs.
+# dt_flags_1: DF_1_* flags the family's oldest loader accepts; other bits are cleared after linking.
+# msys2: the MSYS2 environment whose gcc links the target, on a Windows runner that lacks that gcc.
+# zig_sibling: a target setup-cross-toolchain-action does not support is linked by zig (cargo-zigbuild); the action is set up for this sibling, whose QEMU and C library also run the target.
+# zig_glibc: the oldest glibc a zig-linked gnu target runs on (Rust's own minimum); without it zig picks a recent one.
+# test_runner: the .github/release/test/*-runner/*-runner.bun.ts that runs the tests where plain cargo test cannot.
+# paused: the family's jobs do not run while the jobs of other families are being made; the release gate blocks until it is removed.
+# vm: the guest OS and release that test the family (AnyVM), and the number of its cores (cpus) where AnyVM's default does not do; its targets name:
+#   vm_arch: the architecture of the guest;
+#   vm_cpu: its QEMU CPU model where the default one cannot run the target's programs;
+#   vm_libs: libraries copied from the target's sysroot because the guest lacks them;
+#   vm_root: the OS's base set for the target's architecture, when the guest is of another one; the tests run in a chroot with it;
+#   static_link: true = a fully static, position-dependent program: no shared library, no loader;
+#   libc_image: the disk image of the OS whose C library replaces the one of toolchain_image, too old for the OS (redox-libc.bun.ts);
+#   sysroot_image: where no toolchain_image exists, the SD card image of the OS: its libraries link the target and fill the chroot the tests run in (freebsd-sysroot.bun.ts);
+#   toolchain_image: the image with the target's linker and sysroot. The number after the triple is the OS version it links for, the oldest the image offers where the OS keeps old binaries working.
+# runner: the GitHub runner of the target's jobs; a target's own runner overrides its family's.
+
+[family.linux]
+runner = "ubuntu-26.04"
+job = "sct"
+
+[family.windows]
+runner = "windows-2025"
+job = "sct"
+
+[family.macos]
+runner = "macos-26-intel"
+job = "sct"
+
+[family.android]
+runner = "ubuntu-26.04"
+job = "sct"
+# Android 6.0-7.1 loaders warn on every run about any other DT_FLAGS_1 bit (lld sets PIE).
+dt_flags_1 = ["NOW", "GLOBAL", "NODELETE"]
+# Every target also runs its tests on the system image in its old_image (Android 5.0).
+old_image_required = true
+
+[family.ohos]
+runner = "ubuntu-26.04"
+job = "ohos"
+
+[family.cygwin]
+runner = "windows-2025"
+job = "cygwin"
+
+[family.freebsd]
+runner = "ubuntu-26.04"
+job = "vm"
+vm = { os = "freebsd", release = "14.5" }
+
+[family.netbsd]
+runner = "ubuntu-26.04"
+job = "vm"
+vm = { os = "netbsd", release = "11.1" }
+
+[family.openbsd]
+runner = "ubuntu-26.04"
+job = "vm"
+vm = { os = "openbsd", release = "8.0" }
+
+[family.dragonfly]
+runner = "ubuntu-26.04"
+job = "vm"
+vm = { os = "dragonflybsd", release = "6.4.2" }
+
+[family.illumos]
+runner = "ubuntu-26.04"
+job = "vm"
+vm = { os = "omnios", release = "r151054" }
+
+[family.solaris]
+runner = "ubuntu-26.04"
+job = "vm"
+vm = { os = "solaris", release = "11.4" }
+
+[family.fuchsia]
+runner = "ubuntu-26.04"
+job = "fuchsia"
+
+[family.redox]
+runner = "ubuntu-26.04"
+job = "vm"
+# With several cores the whole guest hangs now and then when programs start.
+vm = { os = "redox", release = "0.9.0", cpus = 1 }
+
+[[target]]
+triple = "aarch64-apple-darwin"
+tier = 1
+family = "macos"
+runner = "macos-26"
+
+[[target]]
+triple = "aarch64-pc-windows-msvc"
+tier = 1
+family = "windows"
+runner = "windows-11-arm"
+
+[[target]]
+triple = "aarch64-unknown-linux-gnu"
+tier = 1
+family = "linux"
+
+[[target]]
+triple = "i686-unknown-linux-gnu"
+tier = 1
+family = "linux"
+
+[[target]]
+triple = "x86_64-pc-windows-gnu"
+tier = 1
+family = "windows"
+
+[[target]]
+triple = "x86_64-pc-windows-msvc"
+tier = 1
+family = "windows"
+
+[[target]]
+triple = "x86_64-unknown-linux-gnu"
+tier = 1
+family = "linux"
+
+[[target]]
+triple = "i686-pc-windows-msvc"
+tier = 1
+family = "windows"
+
+[[target]]
+triple = "aarch64-pc-windows-gnullvm"
+tier = 2
+family = "windows"
+runner = "windows-11-arm"
+
+[[target]]
+triple = "aarch64-unknown-freebsd"
+tier = 2
+family = "freebsd"
+vm_arch = "aarch64"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:aarch64-unknown-freebsd12-dev-amd64@sha256:97e69044375a53d4695659ff064db906852c418d4101d8355dc2da1e3e19a08f"
+
+[[target]]
+triple = "aarch64-unknown-linux-musl"
+tier = 2
+family = "linux"
+
+[[target]]
+triple = "arm-unknown-linux-gnueabi"
+tier = 2
+family = "linux"
+
+[[target]]
+triple = "arm-unknown-linux-gnueabihf"
+tier = 2
+family = "linux"
+zig_sibling = "armv7-unknown-linux-gnueabihf"
+zig_glibc = "2.17"
+
+[[target]]
+triple = "armv7-unknown-linux-gnueabihf"
+tier = 2
+family = "linux"
+
+[[target]]
+triple = "loongarch64-unknown-linux-gnu"
+tier = 2
+family = "linux"
+
+[[target]]
+triple = "loongarch64-unknown-linux-musl"
+tier = 2
+family = "linux"
+zig_sibling = "loongarch64-unknown-linux-gnu"
+
+[[target]]
+triple = "powerpc-unknown-linux-gnu"
+tier = 2
+family = "linux"
+
+[[target]]
+triple = "powerpc64-unknown-linux-gnu"
+tier = 2
+family = "linux"
+
+[[target]]
+triple = "powerpc64-unknown-linux-musl"
+tier = 2
+family = "linux"
+zig_sibling = "powerpc64-unknown-linux-gnu"
+
+[[target]]
+triple = "powerpc64le-unknown-linux-gnu"
+tier = 2
+family = "linux"
+
+[[target]]
+triple = "powerpc64le-unknown-linux-musl"
+tier = 2
+family = "linux"
+
+[[target]]
+triple = "riscv64gc-unknown-linux-gnu"
+tier = 2
+family = "linux"
+
+[[target]]
+triple = "riscv64gc-unknown-linux-musl"
+tier = 2
+family = "linux"
+
+[[target]]
+triple = "s390x-unknown-linux-gnu"
+tier = 2
+family = "linux"
+
+[[target]]
+triple = "x86_64-apple-darwin"
+tier = 2
+family = "macos"
+
+[[target]]
+triple = "x86_64-pc-windows-gnullvm"
+tier = 2
+family = "windows"
+
+[[target]]
+triple = "x86_64-unknown-freebsd"
+tier = 2
+family = "freebsd"
+vm_arch = "x86_64"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:x86_64-unknown-freebsd12-dev-amd64@sha256:e65cd0a7f4117ca2217fe0af7e6a609d76749768c4910a5c13224100ef6e3c0c"
+
+[[target]]
+triple = "x86_64-unknown-illumos"
+tier = 2
+family = "illumos"
+vm_arch = "x86_64"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:x86_64-unknown-illumos-dev-amd64@sha256:07e3f96bc751171667dc7b2f0be4d10f52cd30371bedc65815a45e9aff6738e3"
+
+[[target]]
+triple = "x86_64-unknown-linux-musl"
+tier = 2
+family = "linux"
+
+[[target]]
+triple = "x86_64-unknown-linux-ohos"
+tier = 2
+family = "ohos"
+
+[[target]]
+triple = "x86_64-unknown-netbsd"
+tier = 2
+family = "netbsd"
+vm_arch = "x86_64"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:x86_64-unknown-netbsd9-dev-amd64@sha256:195620f683434991b7660cd02c011a6a534fce2fbfa2adff0b4fe476328d7a57"
+
+[[target]]
+triple = "x86_64-pc-solaris"
+tier = 2
+family = "solaris"
+vm_arch = "x86_64"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:x86_64-pc-solaris-dev-amd64@sha256:a07a3fc06bf9a48ca9493ee75695fddab24f5d71937a0380f1bf488bd19f3eae"
+
+[[target]]
+triple = "aarch64-linux-android"
+tier = 2
+family = "android"
+old_image = "https://dl.google.com/android/repository/sys-img/android/arm64-v8a-21_r04.zip"
+
+[[target]]
+triple = "aarch64-unknown-fuchsia"
+tier = 2
+family = "fuchsia"
+
+[[target]]
+triple = "arm-linux-androideabi"
+tier = 2
+family = "android"
+old_image = "https://dl.google.com/android/repository/sys-img/android/armeabi-v7a-21_r04.zip"
+
+[[target]]
+triple = "arm-unknown-linux-musleabi"
+tier = 2
+family = "linux"
+
+[[target]]
+triple = "arm-unknown-linux-musleabihf"
+tier = 2
+family = "linux"
+
+[[target]]
+triple = "arm64ec-pc-windows-msvc"
+tier = 2
+family = "windows"
+runner = "windows-11-arm"
+
+[[target]]
+triple = "armv5te-unknown-linux-gnueabi"
+tier = 2
+family = "linux"
+
+[[target]]
+triple = "armv5te-unknown-linux-musleabi"
+tier = 2
+family = "linux"
+
+[[target]]
+triple = "armv7-linux-androideabi"
+tier = 2
+family = "android"
+old_image = "https://dl.google.com/android/repository/sys-img/android/armeabi-v7a-21_r04.zip"
+
+[[target]]
+triple = "armv7-unknown-linux-gnueabi"
+tier = 2
+family = "linux"
+
+[[target]]
+triple = "armv7-unknown-linux-musleabi"
+tier = 2
+family = "linux"
+
+[[target]]
+triple = "armv7-unknown-linux-musleabihf"
+tier = 2
+family = "linux"
+
+[[target]]
+triple = "i586-unknown-linux-gnu"
+tier = 2
+family = "linux"
+
+[[target]]
+triple = "i586-unknown-linux-musl"
+tier = 2
+family = "linux"
+
+[[target]]
+triple = "i686-linux-android"
+tier = 2
+family = "android"
+old_image = "https://dl.google.com/android/repository/sys-img/android/x86-21_r05.zip"
+
+[[target]]
+triple = "i686-pc-windows-gnu"
+tier = 2
+family = "windows"
+msys2 = "MINGW32"
+
+[[target]]
+triple = "i686-pc-windows-gnullvm"
+tier = 2
+family = "windows"
+# setup-cross-toolchain-action supports i686-gnullvm only on Ubuntu 22.04/24.04 (tested under Wine).
+runner = "ubuntu-24.04"
+
+[[target]]
+triple = "i686-unknown-freebsd"
+tier = 2
+family = "freebsd"
+vm_arch = "x86_64"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:i686-unknown-freebsd12-dev-amd64@sha256:f51d0df581ad27e07514d5c698cba1bf5dfa3f45c4d6dee02f1a77080bace8fc"
+
+[[target]]
+triple = "i686-unknown-linux-musl"
+tier = 2
+family = "linux"
+
+[[target]]
+triple = "riscv64a23-unknown-linux-gnu"
+tier = 2
+family = "linux"
+
+[[target]]
+triple = "sparc64-unknown-linux-gnu"
+tier = 2
+family = "linux"
+
+[[target]]
+triple = "thumbv7neon-linux-androideabi"
+tier = 2
+family = "android"
+old_image = "https://dl.google.com/android/repository/sys-img/android/armeabi-v7a-21_r04.zip"
+
+[[target]]
+triple = "thumbv7neon-unknown-linux-gnueabihf"
+tier = 2
+family = "linux"
+
+[[target]]
+triple = "x86_64-linux-android"
+tier = 2
+family = "android"
+old_image = "https://dl.google.com/android/repository/sys-img/android/x86_64-21_r05.zip"
+
+[[target]]
+triple = "x86_64-unknown-fuchsia"
+tier = 2
+family = "fuchsia"
+
+[[target]]
+triple = "x86_64-unknown-linux-gnux32"
+tier = 2
+family = "linux"
+# The action's x32 guest gets only the test binary; this runner adds new and brandnew.
+test_runner = "test/x32-runner/x32-runner.bun.ts"
+
+[[target]]
+triple = "x86_64-unknown-redox"
+tier = 2
+family = "redox"
+vm_arch = "x86_64"
+# The release image as AnyVM repacks it: static.redox-os.org answers GitHub's runners with HTTP 403.
+libc_image = { url = "https://github.com/anyvm-org/redox-builder/releases/download/v2.0.1/redox-0.9.0.qcow2.zst", sha256 = "cc9e2e64ef3cfc850e9de352738a5770995e3cf2c24523203ea1f65828880ef9" }
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:x86_64-unknown-redox-dev-amd64@sha256:2a463599b874da5993b46ee0213dda63ed9ea697c576588616ad3a0c79e3ea53"
+
+[[target]]
+triple = "aarch64-unknown-netbsd"
+tier = 3
+family = "netbsd"
+vm_arch = "aarch64"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:aarch64-unknown-netbsd9-dev-amd64@sha256:84c5fc4b6fc826dde30487c1e550f048fbc3d19e140d565392f9e4fc87444dd9"
+
+[[target]]
+triple = "aarch64-unknown-openbsd"
+tier = 3
+family = "openbsd"
+vm_arch = "aarch64"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:aarch64-unknown-openbsd8.0-dev-amd64@sha256:934c4adfed4cdedc6a0e69e044af80e04fa8a0fe61a4275f92a365d6e6dd9e5c"
+
+[[target]]
+triple = "armv6-unknown-freebsd"
+tier = 3
+family = "freebsd"
+vm_arch = "aarch64"
+# The kernel runs 32-bit programs only on a CPU with AArch32.
+vm_cpu = "cortex-a72"
+# The last release with armv6; an armv7 CPU runs its libraries too.
+sysroot_image = { url = "https://archive.freebsd.org/old-releases/arm/armv6/ISO-IMAGES/13.5/FreeBSD-13.5-RELEASE-arm-armv6-RPI-B.img.xz", sha512 = "432ccbd36dcf64a440aa1c9b33279c6264dd1bf37875cb6cf062f833caa9cc8ba431cf036a7a2a296655876a3061a9b004d9860ed7daa82de7b3eac2d9f4d5d2" }
+
+[[target]]
+triple = "armv6-unknown-netbsd-eabihf"
+tier = 3
+family = "netbsd"
+vm_arch = "aarch64"
+# The kernel runs 32-bit programs only on a CPU with AArch32.
+vm_cpu = "cortex-a72"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:armv6-unknown-netbsd-eabihf9-dev-amd64@sha256:613ba42ebf86c6e628e88090d5092e5e1d99968af1e8eb6d3aa042ad696757c5"
+
+# The aarch64 guest has no 32-bit loader and libraries.
+[target.vm_root]
+url = "https://cdn.netbsd.org/pub/NetBSD/NetBSD-11.1/evbarm-earmv6hf/binary/sets/base.tgz"
+sha512 = "102b0f5001456a60f9a304bd26f19f48335ce2c0822cb4c805e9055d06e063ec4f211d4b9382ab8eef87d99f1c3738c3311582622c3e2b31ccd071caefa91ecd"
+
+[[target]]
+triple = "armv7-unknown-freebsd"
+tier = 3
+family = "freebsd"
+vm_arch = "aarch64"
+# The kernel runs 32-bit programs only on a CPU with AArch32.
+vm_cpu = "cortex-a72"
+# The last release with armv6; an armv7 CPU runs its libraries too.
+sysroot_image = { url = "https://archive.freebsd.org/old-releases/arm/armv6/ISO-IMAGES/13.5/FreeBSD-13.5-RELEASE-arm-armv6-RPI-B.img.xz", sha512 = "432ccbd36dcf64a440aa1c9b33279c6264dd1bf37875cb6cf062f833caa9cc8ba431cf036a7a2a296655876a3061a9b004d9860ed7daa82de7b3eac2d9f4d5d2" }
+
+[[target]]
+triple = "armv7-unknown-netbsd-eabihf"
+tier = 3
+family = "netbsd"
+vm_arch = "aarch64"
+# The kernel runs 32-bit programs only on a CPU with AArch32.
+vm_cpu = "cortex-a72"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:armv7-unknown-netbsd-eabihf9-dev-amd64@sha256:d041a07001cc2c9d3966e6e13fa9a3aaab1c9602d6bd21b5433952b026a97383"
+
+# The aarch64 guest has no 32-bit loader and libraries.
+[target.vm_root]
+url = "https://cdn.netbsd.org/pub/NetBSD/NetBSD-11.1/evbarm-earmv7hf/binary/sets/base.tgz"
+sha512 = "3709e7e39afc096ab0c3d4ce9f551524c0f1ff94d5c31db30ab3d92b7d7a1cdf3c995d4c03a901beb3fb1e73339374fcdeeaf015787e23477d0fadb78eee77d2"
+
+[[target]]
+triple = "i586-unknown-netbsd"
+tier = 3
+family = "netbsd"
+vm_arch = "i386"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:i586-unknown-netbsd9-dev-amd64@sha256:79a83cf001302a3c7352744cbadb9ecefd521c4c385d2c2f96bdf97e568ad2d2"
+
+[[target]]
+triple = "i686-unknown-netbsd"
+tier = 3
+family = "netbsd"
+vm_arch = "i386"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:i686-unknown-netbsd9-dev-amd64@sha256:b1591db764450f3f7728a83a2de96a13b93307f7827f412201665259c51c6c0a"
+
+[[target]]
+triple = "powerpc-unknown-freebsd"
+tier = 3
+family = "freebsd"
+vm_arch = "powerpc64"
+# The powerpc64 guest has the 32-bit loader but no 32-bit libraries.
+vm_libs = ["lib/libthr.so.3", "lib/libc.so.7", "lib/libgcc_s.so.1"]
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:powerpc-unknown-freebsd13-dev-amd64@sha256:d07cf5e97eeb67c58550e75b1553fb085f599bd9703a7d118bbcbdb566e4a6d5"
+
+[[target]]
+triple = "powerpc-unknown-netbsd"
+tier = 3
+family = "netbsd"
+vm_arch = "powerpc"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:powerpc-unknown-netbsd9-dev-amd64@sha256:b1b62bba1ccb4a140dcdbe550e3b210104a6d35669f2ab43116d81b843b8bfbd"
+
+[[target]]
+triple = "powerpc64-unknown-freebsd"
+tier = 3
+family = "freebsd"
+vm_arch = "powerpc64"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:powerpc64-unknown-freebsd13-dev-amd64@sha256:87a6739579ef63b5a75a244ca4e85ff3778dd899295f86959a35142188b5d529"
+
+[[target]]
+triple = "powerpc64le-unknown-freebsd"
+tier = 3
+family = "freebsd"
+vm_arch = "ppc64le"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:powerpc64le-unknown-freebsd13-dev-amd64@sha256:1d9ececf8c4e9055a1d1ad723c340c992dce1f2ab0da5579e1229c92c2a4338a"
+
+[[target]]
+triple = "riscv64gc-unknown-freebsd"
+tier = 3
+family = "freebsd"
+vm_arch = "riscv64"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:riscv64gc-unknown-freebsd13-dev-amd64@sha256:6dc8eb3ef56a5c9883fd45b90fcd3fde0b799a7b0b0a7ec8d6cb58b8ac666f12"
+
+[[target]]
+triple = "riscv64gc-unknown-netbsd"
+tier = 3
+family = "netbsd"
+vm_arch = "riscv64"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:riscv64gc-unknown-netbsd11-dev-amd64@sha256:dbf31bec18f193b4d129a7cce3d5933306bde8231e9512bfdd581e93425af333"
+
+[[target]]
+triple = "riscv64gc-unknown-openbsd"
+tier = 3
+family = "openbsd"
+vm_arch = "riscv64"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:riscv64gc-unknown-openbsd8.0-dev-amd64@sha256:a1901da4ef1220743672e9ec5461578fba767cac9738b4c916b61288a96d9d24"
+
+[[target]]
+triple = "sparc64-unknown-netbsd"
+tier = 3
+family = "netbsd"
+vm_arch = "sparc64"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:sparc64-unknown-netbsd9-dev-amd64@sha256:6580c595022e87e229b76d1b7bfbfdc10503b66e8f52213dc06a60d086c45728"
+
+[[target]]
+triple = "sparc64-unknown-openbsd"
+tier = 3
+family = "openbsd"
+vm_arch = "sparc64"
+# The lld of the CI runner (21) cannot write what OpenBSD's loader needs on SPARC:
+# relocations of position-independent programs and PLT entries it can patch. LLVM's
+# main branch can (lld/ELF/Arch/SPARCV9.cpp), no release up to 23.1 does.
+static_link = true
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:sparc64-unknown-openbsd8.0-dev-amd64@sha256:7848378cf0123706fe7e0d7dd11a0ee749f7ab6843307aa7576f11e7aa8c0075"
+
+[[target]]
+triple = "x86_64-pc-cygwin"
+tier = 3
+family = "cygwin"
+
+[[target]]
+triple = "x86_64-unknown-dragonfly"
+tier = 3
+family = "dragonfly"
+vm_arch = "x86_64"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:x86_64-unknown-dragonfly6-dev-amd64@sha256:6c27b38d1f1af989463457647d733efb989374684f1fba110677b47757ed0f3f"
+
+[[target]]
+triple = "x86_64-unknown-openbsd"
+tier = 3
+family = "openbsd"
+vm_arch = "x86_64"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:x86_64-unknown-openbsd8.0-dev-amd64@sha256:ce24f0c95b093b8c00a45a7ad43be8a0b213617704b13c912c64083ab32cf506"

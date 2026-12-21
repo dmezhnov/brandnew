@@ -1,0 +1,40 @@
+import { checkKnown } from './check-known.ts';
+import { getFailure } from './get-failure.ts';
+import { getNotes } from './get-notes.ts';
+import type { NonBlocking } from './non-blocking.ts';
+import type { Result } from './result.ts';
+import type { Verdict } from './verdict.ts';
+
+/**
+ * Pure decision: every target in `targets` must have a passing build and test,
+ * unless it is listed as non-blocking, in which case it is only left out.
+ */
+export function getVerdict(
+    targets: string[],
+    nonBlocking: NonBlocking[],
+    results: Result[],
+): Verdict {
+    checkKnown(nonBlocking, targets);
+
+    const reasons = new Map(nonBlocking.map((n) => [n.triple, n.reason]));
+    const byTriple = new Map(results.map((r) => [r.triple, r]));
+    const publish: string[] = [];
+    const skipped: string[] = [];
+    const blocking: string[] = [];
+    const missing: string[] = [];
+
+    for (const t of targets) {
+        const failure = getFailure(byTriple.get(t));
+
+        if (!failure) {
+            publish.push(t);
+        } else if (reasons.has(t)) {
+            skipped.push(t);
+            missing.push(`- \`${t}\`: ${failure} (${reasons.get(t)})`);
+        } else {
+            blocking.push(`${t}: ${failure}`);
+        }
+    }
+
+    return { publish, skipped, blocking, notes: getNotes(missing) };
+}

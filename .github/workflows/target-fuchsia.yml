@@ -1,0 +1,107 @@
+name: Target (fuchsia)
+
+# Fuchsia: built with its SDK and tested in the SDK's emulator.
+on:
+    workflow_call:
+        inputs:
+            entry:
+                description: The entry of the target in the output of .github/release/plan/plan.bun.ts, as JSON
+                type: string
+                required: true
+            version:
+                description: The version of the package
+                type: string
+                required: true
+
+permissions:
+    contents: read
+
+defaults:
+    run:
+        shell: bash
+
+jobs:
+    ci:
+        runs-on: ${{ fromJSON(inputs.entry).runner }}
+        timeout-minutes: 60
+        env:
+            BRANDNEW_EXPECT_OS: ${{ fromJSON(inputs.entry).os }}
+            BRANDNEW_EXPECT_ARCH: ${{ fromJSON(inputs.entry).arch }}
+            MISE_AUTO_INSTALL: 'false'
+            # Also the version of the system image the tests run on.
+            # renovate: datasource=custom.fuchsia-sdk depName=fuchsia-sdk versioning=loose
+            FUCHSIA_VERSION: 34.20261226.3.1
+        steps:
+            - name: Checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+            - name: Install mise
+              uses: ./.github/actions/setup-mise
+              with:
+                  install_args: rust bun
+
+            - name: Add the Rust target
+              run: mise x -- rustup target add "${{ fromJSON(inputs.entry).triple }}"
+
+            # Of the 8.5 GB only the libraries of the target, ffx with the subcommands used
+            # here, and QEMU with the tools that prepare its images.
+            - name: Install the Fuchsia SDK
+              env:
+                  ARCH: ${{ fromJSON(inputs.entry).arch == 'x86_64' && 'x64' || 'arm64' }}
+                  TRIPLE: ${{ fromJSON(inputs.entry).triple }}
+              run: |
+                  sdk="$RUNNER_TEMP/fuchsia-sdk"
+                  mkdir "$sdk"
+                  curl -fsSL "https://storage.googleapis.com/fuchsia/development/$FUCHSIA_VERSION/sdk/linux-amd64/core.tar.gz" |
+                    tar -xz -C "$sdk" --wildcards meta version_history.json \
+                      "arch/$ARCH/sysroot" "arch/$ARCH/lib" "arch/$ARCH/dist/libfdio.so" \
+                      'tools/x64/*-meta.json' tools/x64/{ffx,cmc,zbi,fvm} tools/x64/qemu_internal \
+                      'tools/x64/ffx_tools/ffx-'{emu,package,product,repository,test}'*' tools/qemu_uefi_internal
+                  name="${TRIPLE^^}"
+                  printf '%s\n' "FUCHSIA_SDK=$sdk" "FUCHSIA_ARCH=$ARCH" \
+                    "CARGO_TARGET_${name//-/_}_RUSTFLAGS=-Lnative=$sdk/arch/$ARCH/sysroot/lib -Lnative=$sdk/arch/$ARCH/lib -Clink-arg=--sysroot=$sdk/arch/$ARCH/sysroot" >> "$GITHUB_ENV"
+
+            - name: Download the system image
+              run: |
+                  sudo chmod o+rw /dev/kvm
+                  ffx=("$FUCHSIA_SDK/tools/x64/ffx" --isolate-dir "$RUNNER_TEMP/ffx")
+                  "${ffx[@]}" config analytics disable
+                  "${ffx[@]}" --machine json product lookup "minimal.$FUCHSIA_ARCH" "$FUCHSIA_VERSION" \
+                    --base-url "gs://fuchsia/development/$FUCHSIA_VERSION" > "$RUNNER_TEMP/lookup.json"
+                  "${ffx[@]}" product download "$(jq -er .transfer_manifest_url "$RUNNER_TEMP/lookup.json")" "$RUNNER_TEMP/fuchsia-image"
+
+            - name: Build
+              id: build
+              run: mise x -- cargo build --release --locked --target "${{ fromJSON(inputs.entry).triple }}"
+
+            - name: Test on the target platform
+              id: test
+              timeout-minutes: 20
+              run: mise x -- bun .github/release/test/fuchsia-tests/fuchsia-tests.bun.ts "${{ fromJSON(inputs.entry).triple }}" "$FUCHSIA_SDK" "$RUNNER_TEMP/fuchsia-image"
+
+            - name: Package
+              run: mise x -- bun .github/release/publish/package/package.bun.ts "${{ fromJSON(inputs.entry).triple }}" "${{ inputs.version }}" "target/${{ fromJSON(inputs.entry).triple }}/release" dist
+
+            - name: Upload the archive
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: archive-${{ fromJSON(inputs.entry).triple }}
+                  path: dist/*
+                  if-no-files-found: error
+
+            # Read by .github/release/publish/release-gate/release-gate.bun.ts; written whatever failed before.
+            - name: Record the result
+              if: always()
+              run: |
+                  mkdir -p results
+                  printf '{"triple":"%s","build":"%s","test":"%s"}\n' \
+                    "${{ fromJSON(inputs.entry).triple }}" "${{ steps.build.outcome }}" "${{ steps.test.outcome }}" \
+                    > "results/result-${{ fromJSON(inputs.entry).triple }}.json"
+
+            - name: Upload the result
+              if: always()
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: result-${{ fromJSON(inputs.entry).triple }}
+                  path: results/result-${{ fromJSON(inputs.entry).triple }}.json
+                  if-no-files-found: error

@@ -1,0 +1,115 @@
+name: Target (ohos)
+
+# OpenHarmony: built with its SDK and tested in the Oniro emulator image.
+on:
+    workflow_call:
+        inputs:
+            entry:
+                description: The entry of the target in the output of .github/release/plan/plan.bun.ts, as JSON
+                type: string
+                required: true
+            version:
+                description: The version of the package
+                type: string
+                required: true
+
+permissions:
+    contents: read
+
+defaults:
+    run:
+        shell: bash
+
+jobs:
+    ci:
+        runs-on: ${{ fromJSON(inputs.entry).runner }}
+        timeout-minutes: 60
+        env:
+            BRANDNEW_EXPECT_OS: ${{ fromJSON(inputs.entry).os }}
+            BRANDNEW_EXPECT_ARCH: ${{ fromJSON(inputs.entry).arch }}
+            MISE_AUTO_INSTALL: 'false'
+            # renovate: datasource=custom.oniro-emulator depName=eclipse-oniro4openharmony/device_board_oniro
+            ONIRO_VERSION: v7.0.7
+            ONIRO_SHA256: 35ffe1c830e4e6bbdf9908a5c61c4a9df074b9c71da200b7c912ba7ced903b56
+        steps:
+            - name: Checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+            - name: Install mise
+              uses: ./.github/actions/setup-mise
+              with:
+                  install_args: rust bun
+
+            - name: Add the Rust target
+              run: mise x -- rustup target add "${{ fromJSON(inputs.entry).triple }}"
+
+            - name: Install the OpenHarmony SDK
+              id: sdk
+              uses: openharmony-rs/setup-ohos-sdk@b312caf8a43bb836aa24c08f65f97e1f09a89cad # v1.0.1
+              with:
+                  # renovate: datasource=github-releases depName=openharmony-rs/ohos-sdk versioning=loose
+                  version: '7.0'
+                  components: native;toolchains
+
+            - name: Set the linker
+              env:
+                  SDK: ${{ steps.sdk.outputs.ohos-base-sdk-home }}
+                  TRIPLE: ${{ fromJSON(inputs.entry).triple }}
+              run: |
+                  linker="$RUNNER_TEMP/$TRIPLE-clang"
+                  target="${TRIPLE/-unknown/}"
+                  printf '%s\n' '#!/bin/sh' "exec '$SDK/native/llvm/bin/clang' --target=$target --sysroot='$SDK/native/sysroot' -D__MUSL__ \"\$@\"" > "$linker"
+                  chmod +x "$linker"
+                  name="${TRIPLE^^}"
+                  printf '%s\n' "CARGO_TARGET_${name//-/_}_LINKER=$linker" >> "$GITHUB_ENV"
+                  printf '%s\n' "$SDK/toolchains" >> "$GITHUB_PATH"
+
+            - name: Install the emulator
+              uses: ./.github/actions/apt-install
+              with:
+                  packages: qemu-system-x86
+
+            # Not cached: GitHub sends the release as fast as it would the cache.
+            - name: Download the emulator image
+              run: |
+                  sudo chmod o+rw /dev/kvm
+                  curl -fsSL -o "$RUNNER_TEMP/oniro.zip" "https://github.com/eclipse-oniro4openharmony/device_board_oniro/releases/download/$ONIRO_VERSION/oniro_emulator.zip"
+                  echo "$ONIRO_SHA256  $RUNNER_TEMP/oniro.zip" | sha256sum --check
+                  unzip -q "$RUNNER_TEMP/oniro.zip" -d "$RUNNER_TEMP/oniro"
+                  rm "$RUNNER_TEMP/oniro.zip"
+
+            - name: Build
+              id: build
+              run: mise x -- cargo build --release --locked --target "${{ fromJSON(inputs.entry).triple }}"
+
+            - name: Test on the target platform
+              id: test
+              timeout-minutes: 15
+              run: mise x -- bun .github/release/test/ohos-tests/ohos-tests.bun.ts "${{ fromJSON(inputs.entry).triple }}" "$RUNNER_TEMP/oniro/images"
+
+            - name: Package
+              run: mise x -- bun .github/release/publish/package/package.bun.ts "${{ fromJSON(inputs.entry).triple }}" "${{ inputs.version }}" "target/${{ fromJSON(inputs.entry).triple }}/release" dist
+
+            - name: Upload the archive
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: archive-${{ fromJSON(inputs.entry).triple }}
+                  path: dist/*
+                  if-no-files-found: error
+
+            # Read by .github/release/publish/release-gate/release-gate.bun.ts; written whatever failed before.
+            - name: Record the result
+              if: always()
+              run: |
+                  mkdir -p results
+                  printf '{"triple":"%s","build":"%s","test":"%s"}\n' \
+                    "${{ fromJSON(inputs.entry).triple }}" "${{ steps.build.outcome }}" "${{ steps.test.outcome }}" \
+                    > "results/result-${{ fromJSON(inputs.entry).triple }}.json"
+
+            - name: Upload the result
+              if: always()
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: result-${{ fromJSON(inputs.entry).triple }}
+                  path: results/result-${{ fromJSON(inputs.entry).triple }}.json
+                  if-no-files-found: error

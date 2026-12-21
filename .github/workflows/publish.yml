@@ -1,0 +1,860 @@
+name: Publish
+
+# A push to `test` (mise run republish, later mise publish) is checked here: the
+# linters, the release build and the crate tests, then every release target is built and tested on its own platform
+# (.github/release/targets.toml). Only when every target outside
+# .github/release/non-blocking.toml passed does the run move `main`, tag
+# v<version> and create the GitHub release with the archives and SHA256SUMS; a
+# republish replaces `main` and the release of its version. A red run leaves `main`, the tag
+# and the release untouched.
+on:
+    push:
+        branches:
+            - test
+
+permissions:
+    contents: read
+
+concurrency:
+    group: publish
+    cancel-in-progress: false
+
+defaults:
+    run:
+        shell: bash
+
+jobs:
+    test:
+        name: Test, plan the release
+        runs-on: ubuntu-26.04
+        outputs:
+            version: ${{ steps.version.outputs.version }}
+            tag: ${{ steps.version.outputs.tag }}
+            main: ${{ steps.main.outputs.main }}
+            targets: ${{ steps.plan.outputs.targets }}
+        steps:
+            - name: Checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+            - name: Install mise
+              uses: ./.github/actions/setup-mise
+
+            - name: Record main
+              id: main
+              run: mise x -- bun .github/release/publish/push-main/record-main.bun.ts
+
+            - name: Resolve version
+              id: version
+              run: |
+                  version="$(mise run -q version)"
+                  echo "version=${version}" >> "$GITHUB_OUTPUT"
+                  echo "tag=v${version}" >> "$GITHUB_OUTPUT"
+
+            - name: Ensure release tag is new or republished
+              run: mise x -- bun .github/release/publish/check-tag/check-tag.bun.ts "${{ steps.version.outputs.tag }}"
+
+            - name: Lint
+              run: mise lint
+
+            - name: Build
+              run: mise build
+
+            - name: Test
+              run: mise test
+
+            - name: Check the crate packages for crates.io
+              run: mise x -- cargo publish --dry-run --locked
+
+            # The settings of every target below; the expected target_os/target_arch come from rustc.
+            - name: Plan the release
+              id: plan
+              run: mise x -- bun .github/release/plan/plan.bun.ts
+
+    # One job per target, written by mise run target-jobs from .github/release/targets.toml.
+    # targets: begin
+    aarch64-apple-darwin:
+        name: aarch64-apple-darwin
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['aarch64-apple-darwin']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    aarch64-pc-windows-msvc:
+        name: aarch64-windows-msvc
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['aarch64-pc-windows-msvc']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    aarch64-unknown-linux-gnu:
+        name: aarch64-linux-gnu
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['aarch64-unknown-linux-gnu']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    i686-unknown-linux-gnu:
+        name: i686-linux-gnu
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['i686-unknown-linux-gnu']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    x86_64-pc-windows-gnu:
+        name: x86_64-windows-gnu
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['x86_64-pc-windows-gnu']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    x86_64-pc-windows-msvc:
+        name: x86_64-windows-msvc
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['x86_64-pc-windows-msvc']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    x86_64-unknown-linux-gnu:
+        name: x86_64-linux-gnu
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['x86_64-unknown-linux-gnu']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    i686-pc-windows-msvc:
+        name: i686-windows-msvc
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['i686-pc-windows-msvc']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    aarch64-pc-windows-gnullvm:
+        name: aarch64-windows-gnullvm
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['aarch64-pc-windows-gnullvm']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    aarch64-unknown-freebsd:
+        name: aarch64-freebsd
+        needs: test
+        uses: ./.github/workflows/target-vm.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['aarch64-unknown-freebsd']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    aarch64-unknown-linux-musl:
+        name: aarch64-linux-musl
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['aarch64-unknown-linux-musl']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    arm-unknown-linux-gnueabi:
+        name: arm-linux-gnueabi
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['arm-unknown-linux-gnueabi']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    arm-unknown-linux-gnueabihf:
+        name: arm-linux-gnueabihf
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['arm-unknown-linux-gnueabihf']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    armv7-unknown-linux-gnueabihf:
+        name: armv7-linux-gnueabihf
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['armv7-unknown-linux-gnueabihf']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    loongarch64-unknown-linux-gnu:
+        name: loongarch64-linux-gnu
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['loongarch64-unknown-linux-gnu']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    loongarch64-unknown-linux-musl:
+        name: loongarch64-linux-musl
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['loongarch64-unknown-linux-musl']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    powerpc-unknown-linux-gnu:
+        name: powerpc-linux-gnu
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['powerpc-unknown-linux-gnu']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    powerpc64-unknown-linux-gnu:
+        name: powerpc64-linux-gnu
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['powerpc64-unknown-linux-gnu']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    powerpc64-unknown-linux-musl:
+        name: powerpc64-linux-musl
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['powerpc64-unknown-linux-musl']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    powerpc64le-unknown-linux-gnu:
+        name: powerpc64le-linux-gnu
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['powerpc64le-unknown-linux-gnu']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    powerpc64le-unknown-linux-musl:
+        name: powerpc64le-linux-musl
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['powerpc64le-unknown-linux-musl']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    riscv64gc-unknown-linux-gnu:
+        name: riscv64gc-linux-gnu
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['riscv64gc-unknown-linux-gnu']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    riscv64gc-unknown-linux-musl:
+        name: riscv64gc-linux-musl
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['riscv64gc-unknown-linux-musl']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    s390x-unknown-linux-gnu:
+        name: s390x-linux-gnu
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['s390x-unknown-linux-gnu']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    x86_64-apple-darwin:
+        name: x86_64-apple-darwin
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['x86_64-apple-darwin']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    x86_64-pc-windows-gnullvm:
+        name: x86_64-windows-gnullvm
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['x86_64-pc-windows-gnullvm']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    x86_64-unknown-freebsd:
+        name: x86_64-freebsd
+        needs: test
+        uses: ./.github/workflows/target-vm.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['x86_64-unknown-freebsd']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    x86_64-unknown-illumos:
+        name: x86_64-illumos
+        needs: test
+        uses: ./.github/workflows/target-vm.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['x86_64-unknown-illumos']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    x86_64-unknown-linux-musl:
+        name: x86_64-linux-musl
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['x86_64-unknown-linux-musl']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    x86_64-unknown-linux-ohos:
+        name: x86_64-linux-ohos
+        needs: test
+        uses: ./.github/workflows/target-ohos.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['x86_64-unknown-linux-ohos']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    x86_64-unknown-netbsd:
+        name: x86_64-netbsd
+        needs: test
+        uses: ./.github/workflows/target-vm.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['x86_64-unknown-netbsd']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    x86_64-pc-solaris:
+        name: x86_64-solaris
+        needs: test
+        uses: ./.github/workflows/target-vm.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['x86_64-pc-solaris']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    aarch64-linux-android:
+        name: aarch64-linux-android
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['aarch64-linux-android']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    aarch64-unknown-fuchsia:
+        name: aarch64-fuchsia
+        needs: test
+        uses: ./.github/workflows/target-fuchsia.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['aarch64-unknown-fuchsia']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    arm-linux-androideabi:
+        name: arm-linux-androideabi
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['arm-linux-androideabi']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    arm-unknown-linux-musleabi:
+        name: arm-linux-musleabi
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['arm-unknown-linux-musleabi']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    arm-unknown-linux-musleabihf:
+        name: arm-linux-musleabihf
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['arm-unknown-linux-musleabihf']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    arm64ec-pc-windows-msvc:
+        name: arm64ec-windows-msvc
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['arm64ec-pc-windows-msvc']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    armv5te-unknown-linux-gnueabi:
+        name: armv5te-linux-gnueabi
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['armv5te-unknown-linux-gnueabi']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    armv5te-unknown-linux-musleabi:
+        name: armv5te-linux-musleabi
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['armv5te-unknown-linux-musleabi']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    armv7-linux-androideabi:
+        name: armv7-linux-androideabi
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['armv7-linux-androideabi']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    armv7-unknown-linux-gnueabi:
+        name: armv7-linux-gnueabi
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['armv7-unknown-linux-gnueabi']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    armv7-unknown-linux-musleabi:
+        name: armv7-linux-musleabi
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['armv7-unknown-linux-musleabi']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    armv7-unknown-linux-musleabihf:
+        name: armv7-linux-musleabihf
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['armv7-unknown-linux-musleabihf']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    i586-unknown-linux-gnu:
+        name: i586-linux-gnu
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['i586-unknown-linux-gnu']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    i586-unknown-linux-musl:
+        name: i586-linux-musl
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['i586-unknown-linux-musl']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    i686-linux-android:
+        name: i686-linux-android
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['i686-linux-android']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    i686-pc-windows-gnu:
+        name: i686-windows-gnu
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['i686-pc-windows-gnu']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    i686-pc-windows-gnullvm:
+        name: i686-windows-gnullvm
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['i686-pc-windows-gnullvm']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    i686-unknown-freebsd:
+        name: i686-freebsd
+        needs: test
+        uses: ./.github/workflows/target-vm.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['i686-unknown-freebsd']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    i686-unknown-linux-musl:
+        name: i686-linux-musl
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['i686-unknown-linux-musl']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    riscv64a23-unknown-linux-gnu:
+        name: riscv64a23-linux-gnu
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['riscv64a23-unknown-linux-gnu']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    sparc64-unknown-linux-gnu:
+        name: sparc64-linux-gnu
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['sparc64-unknown-linux-gnu']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    thumbv7neon-linux-androideabi:
+        name: thumbv7neon-linux-androideabi
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['thumbv7neon-linux-androideabi']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    thumbv7neon-unknown-linux-gnueabihf:
+        name: thumbv7neon-linux-gnueabihf
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['thumbv7neon-unknown-linux-gnueabihf']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    x86_64-linux-android:
+        name: x86_64-linux-android
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['x86_64-linux-android']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    x86_64-unknown-fuchsia:
+        name: x86_64-fuchsia
+        needs: test
+        uses: ./.github/workflows/target-fuchsia.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['x86_64-unknown-fuchsia']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    x86_64-unknown-linux-gnux32:
+        name: x86_64-linux-gnux32
+        needs: test
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['x86_64-unknown-linux-gnux32']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    x86_64-unknown-redox:
+        name: x86_64-redox
+        needs: test
+        uses: ./.github/workflows/target-vm.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['x86_64-unknown-redox']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    aarch64-unknown-netbsd:
+        name: aarch64-netbsd
+        needs: test
+        uses: ./.github/workflows/target-vm.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['aarch64-unknown-netbsd']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    aarch64-unknown-openbsd:
+        name: aarch64-openbsd
+        needs: test
+        uses: ./.github/workflows/target-vm.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['aarch64-unknown-openbsd']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    armv6-unknown-freebsd:
+        name: armv6-freebsd
+        needs: test
+        uses: ./.github/workflows/target-vm.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['armv6-unknown-freebsd']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    armv6-unknown-netbsd-eabihf:
+        name: armv6-netbsd-eabihf
+        needs: test
+        uses: ./.github/workflows/target-vm.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['armv6-unknown-netbsd-eabihf']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    armv7-unknown-freebsd:
+        name: armv7-freebsd
+        needs: test
+        uses: ./.github/workflows/target-vm.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['armv7-unknown-freebsd']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    armv7-unknown-netbsd-eabihf:
+        name: armv7-netbsd-eabihf
+        needs: test
+        uses: ./.github/workflows/target-vm.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['armv7-unknown-netbsd-eabihf']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    i586-unknown-netbsd:
+        name: i586-netbsd
+        needs: test
+        uses: ./.github/workflows/target-vm.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['i586-unknown-netbsd']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    i686-unknown-netbsd:
+        name: i686-netbsd
+        needs: test
+        uses: ./.github/workflows/target-vm.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['i686-unknown-netbsd']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    powerpc-unknown-freebsd:
+        name: powerpc-freebsd
+        needs: test
+        uses: ./.github/workflows/target-vm.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['powerpc-unknown-freebsd']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    powerpc-unknown-netbsd:
+        name: powerpc-netbsd
+        needs: test
+        uses: ./.github/workflows/target-vm.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['powerpc-unknown-netbsd']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    powerpc64-unknown-freebsd:
+        name: powerpc64-freebsd
+        needs: test
+        uses: ./.github/workflows/target-vm.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['powerpc64-unknown-freebsd']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    powerpc64le-unknown-freebsd:
+        name: powerpc64le-freebsd
+        needs: test
+        uses: ./.github/workflows/target-vm.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['powerpc64le-unknown-freebsd']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    riscv64gc-unknown-freebsd:
+        name: riscv64gc-freebsd
+        needs: test
+        uses: ./.github/workflows/target-vm.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['riscv64gc-unknown-freebsd']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    riscv64gc-unknown-netbsd:
+        name: riscv64gc-netbsd
+        needs: test
+        uses: ./.github/workflows/target-vm.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['riscv64gc-unknown-netbsd']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    riscv64gc-unknown-openbsd:
+        name: riscv64gc-openbsd
+        needs: test
+        uses: ./.github/workflows/target-vm.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['riscv64gc-unknown-openbsd']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    sparc64-unknown-netbsd:
+        name: sparc64-netbsd
+        needs: test
+        uses: ./.github/workflows/target-vm.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['sparc64-unknown-netbsd']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    sparc64-unknown-openbsd:
+        name: sparc64-openbsd
+        needs: test
+        uses: ./.github/workflows/target-vm.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['sparc64-unknown-openbsd']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    x86_64-pc-cygwin:
+        name: x86_64-cygwin
+        needs: test
+        uses: ./.github/workflows/target-cygwin.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['x86_64-pc-cygwin']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    x86_64-unknown-dragonfly:
+        name: x86_64-dragonfly
+        needs: test
+        uses: ./.github/workflows/target-vm.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['x86_64-unknown-dragonfly']) }}
+            version: ${{ needs.test.outputs.version }}
+
+    x86_64-unknown-openbsd:
+        name: x86_64-openbsd
+        needs: test
+        uses: ./.github/workflows/target-vm.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)['x86_64-unknown-openbsd']) }}
+            version: ${{ needs.test.outputs.version }}
+    # targets: end
+
+    release:
+        name: Move main, release
+        needs:
+            - test
+            # needs: begin
+            - aarch64-apple-darwin
+            - aarch64-pc-windows-msvc
+            - aarch64-unknown-linux-gnu
+            - i686-unknown-linux-gnu
+            - x86_64-pc-windows-gnu
+            - x86_64-pc-windows-msvc
+            - x86_64-unknown-linux-gnu
+            - i686-pc-windows-msvc
+            - aarch64-pc-windows-gnullvm
+            - aarch64-unknown-freebsd
+            - aarch64-unknown-linux-musl
+            - arm-unknown-linux-gnueabi
+            - arm-unknown-linux-gnueabihf
+            - armv7-unknown-linux-gnueabihf
+            - loongarch64-unknown-linux-gnu
+            - loongarch64-unknown-linux-musl
+            - powerpc-unknown-linux-gnu
+            - powerpc64-unknown-linux-gnu
+            - powerpc64-unknown-linux-musl
+            - powerpc64le-unknown-linux-gnu
+            - powerpc64le-unknown-linux-musl
+            - riscv64gc-unknown-linux-gnu
+            - riscv64gc-unknown-linux-musl
+            - s390x-unknown-linux-gnu
+            - x86_64-apple-darwin
+            - x86_64-pc-windows-gnullvm
+            - x86_64-unknown-freebsd
+            - x86_64-unknown-illumos
+            - x86_64-unknown-linux-musl
+            - x86_64-unknown-linux-ohos
+            - x86_64-unknown-netbsd
+            - x86_64-pc-solaris
+            - aarch64-linux-android
+            - aarch64-unknown-fuchsia
+            - arm-linux-androideabi
+            - arm-unknown-linux-musleabi
+            - arm-unknown-linux-musleabihf
+            - arm64ec-pc-windows-msvc
+            - armv5te-unknown-linux-gnueabi
+            - armv5te-unknown-linux-musleabi
+            - armv7-linux-androideabi
+            - armv7-unknown-linux-gnueabi
+            - armv7-unknown-linux-musleabi
+            - armv7-unknown-linux-musleabihf
+            - i586-unknown-linux-gnu
+            - i586-unknown-linux-musl
+            - i686-linux-android
+            - i686-pc-windows-gnu
+            - i686-pc-windows-gnullvm
+            - i686-unknown-freebsd
+            - i686-unknown-linux-musl
+            - riscv64a23-unknown-linux-gnu
+            - sparc64-unknown-linux-gnu
+            - thumbv7neon-linux-androideabi
+            - thumbv7neon-unknown-linux-gnueabihf
+            - x86_64-linux-android
+            - x86_64-unknown-fuchsia
+            - x86_64-unknown-linux-gnux32
+            - x86_64-unknown-redox
+            - aarch64-unknown-netbsd
+            - aarch64-unknown-openbsd
+            - armv6-unknown-freebsd
+            - armv6-unknown-netbsd-eabihf
+            - armv7-unknown-freebsd
+            - armv7-unknown-netbsd-eabihf
+            - i586-unknown-netbsd
+            - i686-unknown-netbsd
+            - powerpc-unknown-freebsd
+            - powerpc-unknown-netbsd
+            - powerpc64-unknown-freebsd
+            - powerpc64le-unknown-freebsd
+            - riscv64gc-unknown-freebsd
+            - riscv64gc-unknown-netbsd
+            - riscv64gc-unknown-openbsd
+            - sparc64-unknown-netbsd
+            - sparc64-unknown-openbsd
+            - x86_64-pc-cygwin
+            - x86_64-unknown-dragonfly
+            - x86_64-unknown-openbsd
+            # needs: end
+        # Runs after failed target jobs too: the gate decides, from their results.
+        if: always() && needs.test.result == 'success'
+        runs-on: ubuntu-26.04
+        permissions:
+            contents: write
+        env:
+            # Only the tools this job uses: no tool appears later on its own (mise x and
+            # mise run would install it, running its postinstall downloads).
+            MISE_AUTO_INSTALL: 'false'
+        steps:
+            # Pushing through the deploy key, not GITHUB_TOKEN: GitHub refuses a
+            # GITHUB_TOKEN push that brings changes to .github/workflows/.
+            - name: Checkout the tested commit
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  fetch-depth: 0
+                  ref: ${{ github.sha }}
+                  ssh-key: ${{ secrets.RELEASE_SSH_KEY }}
+
+            - name: Install mise
+              uses: ./.github/actions/setup-mise
+              with:
+                  install_args: bun
+
+            - name: Download the target results
+              uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  pattern: result-*
+                  path: results
+                  merge-multiple: true
+
+            - name: Download the archives
+              uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  pattern: archive-*
+                  path: dist
+                  merge-multiple: true
+
+            # Fails when a target outside non-blocking.toml failed or reported nothing.
+            - name: Release gate
+              run: mise x -- bun .github/release/publish/release-gate/release-gate.bun.ts results "$RUNNER_TEMP/gate-notes.md" "$RUNNER_TEMP/publish.txt"
+
+            - name: Collect the release assets
+              run: mise x -- bun .github/release/publish/assets/assets.bun.ts "${{ needs.test.outputs.version }}" "$RUNNER_TEMP/publish.txt" dist "$RUNNER_TEMP/assets"
+
+            # The release notes are the message of the release commit, plus the
+            # targets the gate left out.
+            - name: Upload the release as a draft
+              env:
+                  GH_REPO: ${{ github.repository }}
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  git log -1 --format=%B > "$RUNNER_TEMP/notes.md"
+                  cat "$RUNNER_TEMP/gate-notes.md" >> "$RUNNER_TEMP/notes.md"
+                  mise x -- bun .github/release/publish/github-release/upload-draft.bun.ts "${{ needs.test.outputs.tag }}" "brandnew ${{ needs.test.outputs.version }}" "$RUNNER_TEMP/notes.md" "$RUNNER_TEMP/assets"
+
+            # A commit on top of main fast-forwards it, the single commit of a
+            # republish replaces it. If main moved during the run, nothing is pushed.
+            - name: Push main and tag
+              run: |
+                  git remote set-url origin "git@github.com:${GITHUB_REPOSITORY}.git"
+                  mise x -- bun .github/release/publish/push-main/push-main.bun.ts "${{ needs.test.outputs.tag }}" "${{ needs.test.outputs.main }}"
+
+            - name: Publish the draft in place of the old release
+              env:
+                  GH_REPO: ${{ github.repository }}
+                  GH_TOKEN: ${{ github.token }}
+              run: mise x -- bun .github/release/publish/github-release/publish-draft.bun.ts "${{ needs.test.outputs.tag }}"

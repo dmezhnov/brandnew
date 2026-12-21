@@ -1,0 +1,196 @@
+name: Target (vm)
+
+# Targets built here with a toolchain image and tested in a virtual machine of their
+# OS: the BSDs, illumos, Solaris, Redox.
+on:
+    workflow_call:
+        inputs:
+            entry:
+                description: The entry of the target in the output of .github/release/plan/plan.bun.ts, as JSON
+                type: string
+                required: true
+            version:
+                description: The version of the package
+                type: string
+                required: true
+
+permissions:
+    contents: read
+
+defaults:
+    run:
+        shell: bash
+
+jobs:
+    ci:
+        runs-on: ${{ fromJSON(inputs.entry).runner }}
+        timeout-minutes: 120
+        env:
+            BRANDNEW_EXPECT_OS: ${{ fromJSON(inputs.entry).os }}
+            BRANDNEW_EXPECT_ARCH: ${{ fromJSON(inputs.entry).arch }}
+            MISE_AUTO_INSTALL: 'false'
+            # Tier 3 targets have no prebuilt std: this nightly builds it.
+            # renovate: datasource=rust-version depName=rust-nightly versioning=rust-release-channel
+            NIGHTLY: nightly-2026-12-26
+            # Its release also fixes the guest images it downloads.
+            # renovate: datasource=pypi depName=anyvm.py
+            ANYVM_VERSION: 0.7.9
+            # renovate: datasource=crate depName=fuse-ufs versioning=semver
+            FUSE_UFS_VERSION: 0.6.0
+            # Reads the disk image of Redox 0.9.0: its release of that time.
+            # renovate: datasource=crate depName=redoxfs versioning=semver
+            REDOXFS_VERSION: 0.6.11
+        steps:
+            - name: Checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+            - name: Install mise
+              uses: ./.github/actions/setup-mise
+              with:
+                  install_args: rust bun
+                  nightly: ${{ fromJSON(inputs.entry).tier == 3 && env.NIGHTLY || '' }}
+
+            # RUST_TOOLCHAIN and BUILD_STD pick the compiler and the std of the steps below.
+            - name: Add the Rust target
+              run: |
+                  if [ "${{ fromJSON(inputs.entry).tier }}" = 3 ]; then
+                    printf '%s\n' "RUST_TOOLCHAIN=$NIGHTLY" "BUILD_STD=-Zbuild-std" >> "$GITHUB_ENV"
+                  else
+                    mise x -- rustup target add "${{ fromJSON(inputs.entry).triple }}"
+                    toolchain="$(mise x -- bash -c 'printf %s "$RUSTUP_TOOLCHAIN"')"
+                    printf '%s\n' "RUST_TOOLCHAIN=$toolchain" "BUILD_STD=" >> "$GITHUB_ENV"
+                  fi
+
+            # One list for every target, so that all jobs share one cache of the packages:
+            # those of single steps below (aria2, fuse3) are in it too.
+            - name: Install the emulators
+              uses: ./.github/actions/apt-install
+              with:
+                  packages: >-
+                      clang lld llvm zstd xz-utils ovmf qemu-utils qemu-system-x86 qemu-system-arm
+                      qemu-efi-aarch64 qemu-system-riscv qemu-efi-riscv64 qemu-system-misc u-boot-qemu
+                      qemu-system-ppc qemu-system-sparc openssh-client
+                      aria2 fuse3 libfuse3-dev pkg-config
+
+            - name: Install the VM manager
+              run: |
+                  sudo chmod o+rw /dev/kvm
+                  pipx install "anyvm.py==$ANYVM_VERSION"
+
+            # A target without a toolchain image: the libraries of the OS image, linked by clang.
+            - name: Restore the libraries of the OS
+              id: sysroot
+              if: fromJSON(inputs.entry).sysroot_image
+              uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                  path: ${{ runner.temp }}/os
+                  key: os-libraries-${{ fromJSON(inputs.entry).sysroot_image.sha512 }}-${{ hashFiles('.github/release/build/freebsd-sysroot/*.ts', '!.github/release/build/freebsd-sysroot/*.test.ts') }}
+
+            - name: Take the libraries from the OS image
+              if: fromJSON(inputs.entry).sysroot_image && steps.sysroot.outputs.cache-hit != 'true'
+              env:
+                  URL: ${{ fromJSON(inputs.entry).sysroot_image.url }}
+                  SHA512: ${{ fromJSON(inputs.entry).sysroot_image.sha512 }}
+              run: |
+                  mise x -- cargo install fuse-ufs --version "$FUSE_UFS_VERSION" --locked --root "$RUNNER_TEMP/fuse-ufs"
+                  PATH="$RUNNER_TEMP/fuse-ufs/bin:$PATH" mise x -- bun .github/release/build/freebsd-sysroot/freebsd-sysroot.bun.ts "$URL" "$SHA512" "$RUNNER_TEMP/os"
+
+            # Saved before the build: a failed test must not cost the slow download again.
+            - name: Save the libraries of the OS
+              if: fromJSON(inputs.entry).sysroot_image && steps.sysroot.outputs.cache-hit != 'true'
+              uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                  path: ${{ runner.temp }}/os
+                  key: ${{ steps.sysroot.outputs.cache-primary-key }}
+
+            - name: Set up clang for the OS
+              if: fromJSON(inputs.entry).sysroot_image
+              env:
+                  TRIPLE: ${{ fromJSON(inputs.entry).triple }}
+              run: |
+                  linker="$RUNNER_TEMP/$TRIPLE-clang"
+                  printf '#!/bin/sh\nexec clang --target=%s-gnueabihf --sysroot=%s -fuse-ld=lld "$@"\n' "$TRIPLE" "$RUNNER_TEMP/os/sysroot" > "$linker"
+                  chmod +x "$linker"
+                  name="${TRIPLE^^}"
+                  printf '%s\n' "CARGO_TARGET_${name//-/_}_LINKER=$linker" "BRANDNEW_ROOT_TGZ=$RUNNER_TEMP/os/root.tgz" >> "$GITHUB_ENV"
+
+            # The image keeps the toolchain in /<triple>; it works from any directory. Its bin
+            # stays off PATH: some images bring their own old cargo and rustc.
+            - name: Set up the cross toolchain
+              if: fromJSON(inputs.entry).toolchain_image
+              env:
+                  IMAGE: ${{ fromJSON(inputs.entry).toolchain_image }}
+                  TRIPLE: ${{ fromJSON(inputs.entry).triple }}
+                  STATIC_LINK: ${{ fromJSON(inputs.entry).static_link }}
+                  LIBC_URL: ${{ fromJSON(inputs.entry).libc_image.url }}
+                  LIBC_SHA256: ${{ fromJSON(inputs.entry).libc_image.sha256 }}
+              run: |
+                  id="$(docker create "$IMAGE")"
+                  docker cp "$id:/$TRIPLE" "$RUNNER_TEMP/toolchain"
+                  docker rm "$id"
+                  bin="$RUNNER_TEMP/toolchain/bin"
+                  if [ -e "$bin/$TRIPLE-gcc" ]; then
+                    linker="$bin/$TRIPLE-gcc"
+                  elif [ -e "$bin/$TRIPLE-clang" ]; then
+                    linker="$bin/$TRIPLE-clang"
+                  else
+                    echo "::error::no $TRIPLE-gcc or $TRIPLE-clang in $IMAGE"
+                    exit 1
+                  fi
+                  name="${TRIPLE^^}"
+                  printf '%s\n' "CARGO_TARGET_${name//-/_}_LINKER=$linker" >> "$GITHUB_ENV"
+                  sysroot="$RUNNER_TEMP/toolchain/$TRIPLE"
+                  printf '%s\n' "BRANDNEW_SYSROOT=$sysroot" >> "$GITHUB_ENV"
+                  if [ "$STATIC_LINK" = true ]; then
+                    # Without the links of sysroot-libs.bun.ts the linker finds only lib*.a.
+                    printf '%s\n' "CARGO_TARGET_${name//-/_}_RUSTFLAGS=-Crelocation-model=static -Clink-arg=-Wl,--no-dynamic-linker" >> "$GITHUB_ENV"
+                  else
+                    mise x -- bun .github/release/build/sysroot-libs/sysroot-libs.bun.ts "$sysroot"
+                  fi
+                  if [ -n "$LIBC_URL" ]; then
+                    mise x -- cargo install redoxfs --version "$REDOXFS_VERSION" --locked --bin redoxfs --root "$RUNNER_TEMP/redoxfs"
+                    PATH="$RUNNER_TEMP/redoxfs/bin:$PATH" mise x -- bun .github/release/build/redox-libc/redox-libc.bun.ts "$linker" "$LIBC_URL" "$LIBC_SHA256"
+                  fi
+
+            - name: Build
+              id: build
+              run: |
+                  read -ra std <<< "$BUILD_STD"
+                  mise x -- env RUSTUP_TOOLCHAIN="$RUST_TOOLCHAIN" cargo build --release --locked "${std[@]}" --target "${{ fromJSON(inputs.entry).triple }}"
+
+            - name: Test on the target platform
+              id: test
+              timeout-minutes: 30
+              env:
+                  VM: ${{ toJSON(fromJSON(inputs.entry).vm) }}
+                  # AnyVM lists releases through the GitHub API to find an image that its default
+                  # release lacks; without a token the limit is 60 requests an hour per runner IP.
+                  GITHUB_TOKEN: ${{ github.token }}
+              run: mise x -- env RUSTUP_TOOLCHAIN="$RUST_TOOLCHAIN" bun .github/release/test/vm-tests/vm-tests.bun.ts "${{ fromJSON(inputs.entry).triple }}" "$VM"
+
+            - name: Package
+              run: mise x -- bun .github/release/publish/package/package.bun.ts "${{ fromJSON(inputs.entry).triple }}" "${{ inputs.version }}" "target/${{ fromJSON(inputs.entry).triple }}/release" dist
+
+            - name: Upload the archive
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: archive-${{ fromJSON(inputs.entry).triple }}
+                  path: dist/*
+                  if-no-files-found: error
+
+            # Read by .github/release/publish/release-gate/release-gate.bun.ts; written whatever failed before.
+            - name: Record the result
+              if: always()
+              run: |
+                  mkdir -p results
+                  printf '{"triple":"%s","build":"%s","test":"%s"}\n' \
+                    "${{ fromJSON(inputs.entry).triple }}" "${{ steps.build.outcome }}" "${{ steps.test.outcome }}" \
+                    > "results/result-${{ fromJSON(inputs.entry).triple }}.json"
+
+            - name: Upload the result
+              if: always()
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: result-${{ fromJSON(inputs.entry).triple }}
+                  path: results/result-${{ fromJSON(inputs.entry).triple }}.json
+                  if-no-files-found: error

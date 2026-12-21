@@ -1,0 +1,38 @@
+/** The QEMU command, as the action's runner boots the guest. */
+export function getQemuCommand(
+    imageDir: string,
+    initrd: string,
+    status: string,
+): string[] {
+    return [
+        'timeout',
+        '6m',
+        `${imageDir}/qemu/bin/qemu-system-x86_64`,
+        '-display',
+        'none',
+        '-monitor',
+        'none',
+        '-serial',
+        'stdio',
+        '-serial',
+        `file:${status}`,
+        '-accel',
+        'kvm',
+        '-cpu',
+        'host',
+        '-m',
+        '6G',
+        '-smp',
+        '2',
+        '-no-user-config',
+        '-nic',
+        'none',
+        '-kernel',
+        `${imageDir}/linux`,
+        '-initrd',
+        initrd,
+        '-append',
+        'console=ttyS0 rdinit=/init syscall.x32=y random.trust_cpu=on panic=-1 quiet',
+        '-no-reboot',
+    ];
+}
