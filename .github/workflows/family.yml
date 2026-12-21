@@ -1,0 +1,16 @@
+name: Family
+
+# Stands for a system in the graph of the Publish run: a green job when every target of it
+# passed. GitHub draws jobs with the same dependents as one card.
+on:
+    workflow_call:
+
+permissions: {}
+
+jobs:
+    done:
+        runs-on: ubuntu-26.04
+        timeout-minutes: 5
+        steps:
+            - name: Every target passed
+              run: 'true'
