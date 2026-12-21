@@ -1,0 +1,101 @@
+name: Windows (min)
+
+# The Windows targets on the oldest supported version, all in one VM: the programs of the
+# release archives and the test programs that target-sct.yml built.
+on:
+    workflow_call:
+        inputs:
+            iso:
+                description: The installation disk, min_iso of .github/release/targets.toml, as JSON
+                type: string
+                required: true
+            min:
+                description: The version of Windows on it
+                type: string
+                required: true
+            triples:
+                description: The targets, separated by spaces
+                type: string
+                required: true
+            version:
+                description: The version of the package
+                type: string
+                required: true
+
+permissions:
+    contents: read
+
+defaults:
+    run:
+        shell: bash
+
+jobs:
+    ci:
+        runs-on: ubuntu-26.04
+        timeout-minutes: 120
+        env:
+            # Only the tools this job uses: no tool appears later on its own (mise x and
+            # mise run would install it, running its postinstall downloads).
+            MISE_AUTO_INSTALL: 'false'
+        steps:
+            - name: Checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+            - name: Install mise
+              uses: ./.github/actions/setup-mise
+              with:
+                  install_args: bun
+
+            # Those of targets that failed are missing.
+            - name: Download the archives and the tests
+              uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  pattern: '*-windows-*'
+                  path: artifacts
+
+            - name: Install QEMU
+              uses: ./.github/actions/apt-install
+              with:
+                  packages: aria2 qemu-system-x86 qemu-utils xorriso
+
+            # The ISO takes 7 GB, the disk of the guest about as much.
+            - name: Make room
+              run: |
+                  sudo chmod o+rw /dev/kvm
+                  df -h "$RUNNER_TEMP"
+                  if [ "$(df --output=avail -BG "$RUNNER_TEMP" | tail -1 | tr -dc 0-9)" -lt 20 ]; then
+                    sudo rm -rf /usr/local/lib/android
+                    df -h "$RUNNER_TEMP"
+                  fi
+
+            # Over many connections: Microsoft's server sends about 1 MB/s over one.
+            - name: Download the installation disk
+              timeout-minutes: 45
+              env:
+                  URL: ${{ fromJSON(inputs.iso).url }}
+                  SHA512: ${{ fromJSON(inputs.iso).sha512 }}
+              run: |
+                  aria2c --split=16 --max-connection-per-server=16 --min-split-size=16M \
+                    --max-tries=10 --retry-wait=10 --file-allocation=none \
+                    --console-log-level=warn --summary-interval=60 \
+                    --checksum="sha-512=$SHA512" --dir="$RUNNER_TEMP" --out=windows.iso "$URL"
+
+            - name: Test on the oldest supported version
+              env:
+                  MIN: ${{ inputs.min }}
+                  TRIPLES: ${{ inputs.triples }}
+                  VERSION: ${{ inputs.version }}
+              run: |
+                  read -ra triples <<< "$TRIPLES"
+                  mise x -- bun .github/release/test/windows-min/windows-min.bun.ts \
+                    "$RUNNER_TEMP/windows.iso" "$MIN" "$VERSION" artifacts results "${triples[@]}"
+
+            # Read by .github/release/publish/release-gate/release-gate.bun.ts, for which a
+            # target without a result has failed.
+            - name: Upload the results
+              if: always()
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: result-min-windows
+                  path: results/min-*.json
+                  if-no-files-found: warn

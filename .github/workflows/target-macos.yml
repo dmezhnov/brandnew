@@ -1,0 +1,171 @@
+name: Target (macos)
+
+# macOS: built and tested on the newest version, then the same programs and tests run on
+# the oldest supported one, which needs a runner of its own.
+on:
+    workflow_call:
+        inputs:
+            entry:
+                description: The entry of the target in the output of .github/release/plan/plan.bun.ts, as JSON
+                type: string
+                required: true
+            version:
+                description: The version of the package
+                type: string
+                required: true
+
+permissions:
+    contents: read
+
+defaults:
+    run:
+        shell: bash
+
+jobs:
+    ci:
+        runs-on: ${{ fromJSON(inputs.entry).runner }}
+        timeout-minutes: 60
+        env:
+            # Baked into tests/platform.rs at compile time: the test fails when the
+            # binary does not run on the target's platform.
+            BRANDNEW_EXPECT_OS: ${{ fromJSON(inputs.entry).os }}
+            BRANDNEW_EXPECT_ARCH: ${{ fromJSON(inputs.entry).arch }}
+            # Only the tools this job uses: no tool appears later on its own (mise x and
+            # mise run would install it, running its postinstall downloads).
+            MISE_AUTO_INSTALL: 'false'
+        steps:
+            - name: Checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+            - name: Install mise
+              uses: ./.github/actions/setup-mise
+              with:
+                  # rust: crates (its postinstall); no linters here.
+                  install_args: rust bun
+
+            # Into the toolchain pinned in mise.toml, whatever rustup's default is.
+            - name: Add the Rust target
+              run: mise x -- rustup target add "${{ fromJSON(inputs.entry).triple }}"
+
+            # Sets CARGO_BUILD_TARGET.
+            - name: Set up the toolchain
+              uses: taiki-e/setup-cross-toolchain-action@be8cad6b026df20e8391bf21ae06f34a569cf34a # v1.46.1
+              with:
+                  target: ${{ fromJSON(inputs.entry).triple }}
+
+            - name: Build
+              id: build
+              run: mise build
+
+            # The oldest version of the OS must have all they ask for (targets.toml min, libs).
+            - name: Check that the programs run on the oldest supported version
+              env:
+                  ENTRY: ${{ inputs.entry }}
+              run: mise x -- bun .github/release/build/check-min/check-min.bun.ts "$ENTRY" "target/${{ fromJSON(inputs.entry).triple }}/release"
+
+            # The version that README names as the newest (targets.toml max).
+            - name: Check that the tests run on the newest version of README
+              env:
+                  ENTRY: ${{ inputs.entry }}
+              run: mise x -- bun .github/release/test/check-max/check-max.bun.ts "$ENTRY"
+
+            - name: Test on the target platform
+              id: test
+              timeout-minutes: 15
+              run: mise x -- bun .github/release/test/cargo-test.bun.ts
+
+            - name: Test on the target platform as root
+              id: test_root
+              if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+              timeout-minutes: 15
+              env:
+                  BRANDNEW_TESTS_AS_ROOT: 'true'
+              run: mise x -- bun .github/release/test/cargo-test.bun.ts
+
+            - name: Package
+              run: mise x -- bun .github/release/publish/package/package.bun.ts "${{ fromJSON(inputs.entry).triple }}" "${{ inputs.version }}" "target/${{ fromJSON(inputs.entry).triple }}/release" dist
+
+            - name: Upload the archive
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: archive-${{ fromJSON(inputs.entry).triple }}
+                  path: dist/*
+                  if-no-files-found: error
+
+            - name: Pack the tests
+              run: mise x -- bun .github/release/test/macos-tests/pack-tests.bun.ts "${{ fromJSON(inputs.entry).triple }}" tests.tar.gz
+
+            - name: Upload the tests
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: tests-${{ fromJSON(inputs.entry).triple }}
+                  path: tests.tar.gz
+                  if-no-files-found: error
+
+            # Read by .github/release/publish/release-gate/release-gate.bun.ts. The job below
+            # does not run after a failure here, and records the result otherwise.
+            - name: Record the failure
+              if: failure()
+              run: |
+                  mkdir -p results
+                  printf '{"triple":"%s","build":"%s","test":"failure"}\n' \
+                    "${{ fromJSON(inputs.entry).triple }}" "${{ steps.build.outcome }}" \
+                    > "results/result-${{ fromJSON(inputs.entry).triple }}.json"
+
+            - name: Upload the failure
+              if: failure()
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: result-${{ fromJSON(inputs.entry).triple }}
+                  path: results/result-${{ fromJSON(inputs.entry).triple }}.json
+                  if-no-files-found: error
+
+    min:
+        needs: ci
+        runs-on: ${{ fromJSON(inputs.entry).min_runner }}
+        timeout-minutes: 30
+        env:
+            # Only the tools this job uses: no tool appears later on its own (mise x and
+            # mise run would install it, running its postinstall downloads).
+            MISE_AUTO_INSTALL: 'false'
+        steps:
+            - name: Checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+            - name: Install mise
+              uses: ./.github/actions/setup-mise
+              with:
+                  install_args: bun
+
+            - name: Download the tests
+              uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  name: tests-${{ fromJSON(inputs.entry).triple }}
+
+            - name: Download the archive
+              uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  name: archive-${{ fromJSON(inputs.entry).triple }}
+                  path: dist
+
+            - name: Test on the oldest supported version
+              id: test
+              timeout-minutes: 20
+              run: mise x -- bun .github/release/test/macos-tests/macos-tests.bun.ts tests.tar.gz dist/*.tar.gz "${{ fromJSON(inputs.entry).min }}"
+
+            # Read by .github/release/publish/release-gate/release-gate.bun.ts; written whatever failed before.
+            - name: Record the result
+              if: always()
+              run: |
+                  mkdir -p results
+                  printf '{"triple":"%s","build":"success","test":"%s"}\n' \
+                    "${{ fromJSON(inputs.entry).triple }}" "${{ steps.test.outcome }}" \
+                    > "results/result-${{ fromJSON(inputs.entry).triple }}.json"
+
+            - name: Upload the result
+              if: always()
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: result-${{ fromJSON(inputs.entry).triple }}
+                  path: results/result-${{ fromJSON(inputs.entry).triple }}.json
+                  if-no-files-found: error

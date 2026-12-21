@@ -1,0 +1,10 @@
+# Tests may panic (how a failed assertion reports) and print (the harness captures it).
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+allow-print-in-tests = true
+disallowed-methods = [
+  { path = "std::process::exit", reason = "return an ExitCode" },
+  { path = "std::process::abort", reason = "return an ExitCode" },
+]
