@@ -1,5 +1,56 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "baseBranchPatterns": ["test"],
-  "extends": ["config:recommended", "helpers:pinGitHubActionDigests"]
+  "extends": ["config:recommended", "helpers:pinGitHubActionDigests"],
+  "packageRules": [
+    {
+      "description": "clippy and rustfmt in trunk.yaml must match the Rust toolchain in mise.toml",
+      "matchDepNames": ["rust", "clippy", "rustfmt"],
+      "groupName": "Rust toolchain"
+    }
+  ],
+  "customDatasources": {
+    "trunk-cli": {
+      "description": "The trunk CLI is published on trunk.io only; /releases/latest is YAML with a version field",
+      "defaultRegistryUrlTemplate": "https://trunk.io/releases/latest",
+      "format": "yaml",
+      "transformTemplates": ["{\"releases\": [{\"version\": version}]}"]
+    }
+  },
+  "customManagers": [
+    {
+      "description": "trunk CLI version in trunk.yaml",
+      "customType": "regex",
+      "managerFilePatterns": ["/(^|/)\\.trunk/trunk\\.yaml$/"],
+      "matchStrings": ["\\ncli:\\n\\s+version: (?<currentValue>\\S+)"],
+      "depNameTemplate": "trunk-cli",
+      "datasourceTemplate": "custom.trunk-cli"
+    },
+    {
+      "description": "trunk plugin source ref",
+      "customType": "regex",
+      "managerFilePatterns": ["/(^|/)\\.trunk/trunk\\.yaml$/"],
+      "matchStrings": ["ref: (?<currentValue>\\S+)\\n\\s+uri: https://github\\.com/(?<depName>[^\\s]+)"],
+      "datasourceTemplate": "github-tags"
+    },
+    {
+      "description": "Linters and runtimes in trunk.yaml, by where each is published",
+      "customType": "regex",
+      "managerFilePatterns": ["/(^|/)\\.trunk/trunk\\.yaml$/"],
+      "matchStrings": [
+        "- (?<depName>clippy|rustfmt)@(?<currentValue>\\S+)",
+        "- (?<depName>prettier)@(?<currentValue>\\S+)",
+        "- (?<depName>yamllint)@(?<currentValue>\\S+)",
+        "- (?<depName>taplo)@(?<currentValue>\\S+)",
+        "- (?<depName>osv-scanner)@(?<currentValue>\\S+)",
+        "- (?<depName>trufflehog)@(?<currentValue>\\S+)",
+        "- (?<depName>node)@(?<currentValue>\\S+)",
+        "- (?<depName>python)@(?<currentValue>\\S+)"
+      ],
+      "matchStringsStrategy": "any",
+      "datasourceTemplate": "{{#if (equals depName 'prettier')}}npm{{else if (equals depName 'yamllint')}}pypi{{else if (equals depName 'node')}}node-version{{else if (equals depName 'python')}}python-version{{else}}github-releases{{/if}}",
+      "packageNameTemplate": "{{#if (or (equals depName 'clippy') (equals depName 'rustfmt'))}}rust-lang/rust{{else if (equals depName 'taplo')}}tamasfe/taplo{{else if (equals depName 'osv-scanner')}}google/osv-scanner{{else if (equals depName 'trufflehog')}}trufflesecurity/trufflehog{{else}}{{depName}}{{/if}}",
+      "extractVersionTemplate": "{{#if (or (equals depName 'osv-scanner') (equals depName 'trufflehog'))}}^v(?<version>.+)${{else}}^(?<version>.+)${{/if}}"
+    }
+  ]
 }
