@@ -1,0 +1,10 @@
+# Targets whose build or test failure does not block a release.
+# Every target is still built and tested; a listed target that fails is left out
+# of the release, and the release notes name it with what failed.
+# A failure of a target not listed here blocks the release.
+# Entry: one [[target]] table with the triple and why it is here (a link to the
+# issue or the upstream bug).
+#
+# [[target]]
+# triple = "sparc64-unknown-openbsd"
+# reason = "https://github.com/dmezhnov/brandnew/issues/N"

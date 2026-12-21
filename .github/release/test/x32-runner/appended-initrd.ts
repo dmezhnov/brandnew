@@ -1,0 +1,26 @@
+import { FILES } from './files.ts';
+
+/** The gzipped newc archive of FILES in dir, owned by root. */
+export async function appendedInitrd(
+    dir: string,
+): Promise<Uint8Array<ArrayBuffer>> {
+    const p = Bun.spawn(
+        ['cpio', '--quiet', '--create', '--format=newc', '--owner=0:0'],
+        {
+            cwd: dir,
+            stdin: new TextEncoder().encode(FILES.join('\n') + '\n'),
+            stdout: 'pipe',
+            stderr: 'pipe',
+        },
+    );
+    const [out, err, code] = await Promise.all([
+        new Response(p.stdout).bytes(),
+        new Response(p.stderr).text(),
+        p.exited,
+    ]);
+
+    if (code !== 0)
+        throw new Error(`cpio failed (exit ${code}): ${err.trim()}`);
+
+    return Bun.gzipSync(out, { level: 1 });
+}

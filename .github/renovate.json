@@ -1,0 +1,199 @@
+{
+    "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+    "baseBranchPatterns": ["test"],
+    "recreateWhen": "always",
+    "prHourlyLimit": 0,
+    "extends": [
+        "config:recommended",
+        "helpers:pinGitHubActionDigests",
+        ":disableDependencyDashboard"
+    ],
+    "customDatasources": {
+        "trunk-cli": {
+            "description": "The trunk CLI is published on trunk.io only; /releases/latest is YAML with a version field",
+            "defaultRegistryUrlTemplate": "https://trunk.io/releases/latest",
+            "format": "yaml",
+            "transformTemplates": ["{\"releases\": [{\"version\": version}]}"]
+        },
+        "fuchsia-sdk": {
+            "description": "The newest Fuchsia SDK: a file with nothing but its version",
+            "defaultRegistryUrlTemplate": "https://storage.googleapis.com/fuchsia/development/LATEST_LINUX",
+            "format": "plain"
+        },
+        "redox-image": {
+            "description": "Disk images of Redox as AnyVM repacks them, with the SHA-256 GitHub reports; the version is the release and the name of the image: v2.0.1/redox-0.9.0",
+            "defaultRegistryUrlTemplate": "https://api.github.com/repos/{{packageName}}/releases",
+            "transformTemplates": [
+                "{\"releases\": [$.($release := $; assets[name ~> /^redox-[0-9.]+[.]qcow2[.]zst$/].{\"version\": $release.tag_name & \"/\" & $substringBefore(name, \".qcow2\"), \"releaseTimestamp\": $release.published_at, \"digest\": $substringAfter(digest, \"sha256:\")})]}"
+            ]
+        },
+        "anyvm-guest": {
+            "description": "Releases of an operating system that AnyVM has a plain x86-64 image of",
+            "defaultRegistryUrlTemplate": "https://api.github.com/repos/{{packageName}}/releases/latest",
+            "transformTemplates": [
+                "{\"releases\": [assets[name ~> /^[a-z]+-r?[0-9.]+[.]qcow2[.]zst$/].{\"version\": $substringBefore($substringAfter(name, \"-\"), \".qcow2\")}]}"
+            ]
+        },
+        "oniro-emulator": {
+            "description": "Releases of the Oniro emulator with the SHA-256 GitHub reports. Not github-release-attachments: it downloads every 900 MB file to hash it",
+            "defaultRegistryUrlTemplate": "https://api.github.com/repos/{{packageName}}/releases",
+            "transformTemplates": [
+                "{\"releases\": [$[assets[name=\"oniro_emulator.zip\"].digest].{\"version\": tag_name, \"releaseTimestamp\": published_at, \"digest\": $substringAfter(assets[name=\"oniro_emulator.zip\"].digest, \"sha256:\")}]}"
+            ]
+        }
+    },
+    "customManagers": [
+        {
+            "description": "trunk CLI version in trunk.yaml",
+            "customType": "regex",
+            "managerFilePatterns": ["/(^|/)\\.trunk/trunk\\.yaml$/"],
+            "matchStrings": ["\\ncli:\\n\\s+version: (?<currentValue>\\S+)"],
+            "depNameTemplate": "trunk-cli",
+            "datasourceTemplate": "custom.trunk-cli"
+        },
+        {
+            "description": "trunk plugin source ref",
+            "customType": "regex",
+            "managerFilePatterns": ["/(^|/)\\.trunk/trunk\\.yaml$/"],
+            "matchStrings": [
+                "ref: (?<currentValue>\\S+)\\n\\s+uri: https://github\\.com/(?<depName>[^\\s]+)"
+            ],
+            "datasourceTemplate": "github-tags"
+        },
+        {
+            "description": "Linters and runtimes in trunk.yaml, by where each is published",
+            "customType": "regex",
+            "managerFilePatterns": ["/(^|/)\\.trunk/trunk\\.yaml$/"],
+            "matchStrings": [
+                "- (?<depName>actionlint)@(?<currentValue>\\S+)",
+                "- (?<depName>yamllint)@(?<currentValue>\\S+)",
+                "- (?<depName>taplo)@(?<currentValue>\\S+)",
+                "- (?<depName>osv-scanner)@(?<currentValue>\\S+)",
+                "- (?<depName>trufflehog)@(?<currentValue>\\S+)",
+                "- (?<depName>node)@(?<currentValue>\\S+)",
+                "- (?<depName>python)@(?<currentValue>\\S+)"
+            ],
+            "matchStringsStrategy": "any",
+            "datasourceTemplate": "{{#if (equals depName 'yamllint')}}pypi{{else if (equals depName 'node')}}node-version{{else if (equals depName 'python')}}python-version{{else}}github-releases{{/if}}",
+            "packageNameTemplate": "{{#if (equals depName 'actionlint')}}kjanat/actionlint{{else if (equals depName 'taplo')}}tamasfe/taplo{{else if (equals depName 'osv-scanner')}}google/osv-scanner{{else if (equals depName 'trufflehog')}}trufflesecurity/trufflehog{{else}}{{depName}}{{/if}}",
+            "extractVersionTemplate": "{{#if (or (equals depName 'osv-scanner') (equals depName 'trufflehog') (equals depName 'actionlint'))}}^v(?<version>.+)${{else}}^(?<version>.+)${{/if}}"
+        },
+        {
+            "description": "Versions in the workflows marked with a renovate comment, with the SHA-256 of the file on the next line, if any",
+            "customType": "regex",
+            "managerFilePatterns": ["/^\\.github/workflows/[^/]+\\.yml$/"],
+            "matchStrings": [
+                "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)( versioning=(?<versioning>\\S+))?\\n\\s+\\w+: '?(?<currentValue>[^\\s']+)'?(\\n\\s+\\w+_SHA256: (?<currentDigest>[a-f0-9]{64}))?"
+            ]
+        },
+        {
+            "description": "Guest systems of AnyVM in targets.toml",
+            "customType": "regex",
+            "managerFilePatterns": ["/^\\.github/release/targets\\.toml$/"],
+            "matchStrings": [
+                "os = \"(?<depName>[a-z]+)\", release = \"(?<currentValue>[^\"]+)\""
+            ],
+            "datasourceTemplate": "custom.anyvm-guest",
+            "packageNameTemplate": "anyvm-org/{{{depName}}}-builder",
+            "versioningTemplate": "regex:^r?(?<major>\\d+)(\\.(?<minor>\\d+))?(\\.(?<patch>\\d+))?$"
+        },
+        {
+            "description": "Files of NetBSD in targets.toml: of the release of the guest. Their hashes are up to mise update",
+            "customType": "regex",
+            "managerFilePatterns": ["/^\\.github/release/targets\\.toml$/"],
+            "matchStrings": [
+                "cdn\\.netbsd\\.org/pub/NetBSD/NetBSD-(?<currentValue>[0-9.]+)/"
+            ],
+            "depNameTemplate": "netbsd",
+            "datasourceTemplate": "custom.anyvm-guest",
+            "packageNameTemplate": "anyvm-org/netbsd-builder",
+            "versioningTemplate": "regex:^r?(?<major>\\d+)(\\.(?<minor>\\d+))?(\\.(?<patch>\\d+))?$"
+        },
+        {
+            "description": "Runners in targets.toml",
+            "customType": "regex",
+            "managerFilePatterns": ["/^\\.github/release/targets\\.toml$/"],
+            "matchStrings": [
+                "\\nrunner = \"(?<depName>[a-z]+)-(?<currentValue>[^\"]+)\""
+            ],
+            "datasourceTemplate": "github-runners",
+            "versioningTemplate": "docker"
+        },
+        {
+            "description": "The disk image of Redox in targets.toml",
+            "customType": "regex",
+            "managerFilePatterns": ["/^\\.github/release/targets\\.toml$/"],
+            "matchStrings": [
+                "https://github\\.com/(?<depName>anyvm-org/redox-builder)/releases/download/(?<currentValue>[^\"]+)\\.qcow2\\.zst\", sha256 = \"(?<currentDigest>[a-f0-9]{64})\""
+            ],
+            "datasourceTemplate": "custom.redox-image",
+            "versioningTemplate": "regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)/redox-[0-9.]+$"
+        },
+        {
+            "description": "Toolchain images in targets.toml: the tag names the OS version, only the digest moves",
+            "customType": "regex",
+            "managerFilePatterns": ["/^\\.github/release/targets\\.toml$/"],
+            "matchStrings": [
+                "toolchain_image = \"(?<depName>[^:\"]+):(?<currentValue>[^@\"]+)@(?<currentDigest>sha256:[a-f0-9]{64})\""
+            ],
+            "datasourceTemplate": "docker"
+        }
+    ],
+    "packageRules": [
+        {
+            "description": "Stays until Bun reports a Node.js that it accepts, see the note of mise update: newer versions may ask for a newer Node.js",
+            "matchPackageNames": ["renovate"],
+            "enabled": false
+        },
+        {
+            "description": "The pinned Renovate accepts no later major",
+            "matchManagers": ["mise"],
+            "matchDepNames": ["node"],
+            "allowedVersions": "^26.13.1"
+        },
+        {
+            "description": "typescript-eslint supports TypeScript below 6.1",
+            "matchPackageNames": ["typescript"],
+            "allowedVersions": "<6.1.0"
+        },
+        {
+            "description": "Reads only its own version of the disk format; the image of Redox 0.9.0 (libc_image in targets.toml) has version 6, redoxfs 0.7.0 went on to 7",
+            "matchPackageNames": ["redoxfs"],
+            "allowedVersions": "<0.7.0"
+        },
+        {
+            "description": "AnyVM knows only the guest images of its time",
+            "matchPackageNames": ["anyvm.py", "anyvm-org/**"],
+            "groupName": "AnyVM and its guests"
+        },
+        {
+            "description": "setup-cross-toolchain-action builds i686-gnullvm only on Ubuntu 22.04 and 24.04",
+            "matchFileNames": [".github/release/targets.toml"],
+            "matchDatasources": ["github-runners"],
+            "matchCurrentValue": "24.04",
+            "enabled": false
+        },
+        {
+            "description": "Its tags start with v, the version in target-ohos.yml does not",
+            "matchPackageNames": ["openharmony-rs/ohos-sdk"],
+            "extractVersion": "^v(?<version>.+)$"
+        },
+        {
+            "description": "Several builds a day",
+            "matchPackageNames": ["fuchsia-sdk"],
+            "schedule": ["* 0-3 1 * *"]
+        },
+        {
+            "description": "One PR for all toolchain images; never another tag",
+            "matchPackageNames": ["ghcr.io/taiki-e/rust-cross-toolchain"],
+            "matchUpdateTypes": ["major", "minor", "patch"],
+            "enabled": false
+        },
+        {
+            "description": "One PR for the digests of all toolchain images",
+            "matchPackageNames": ["ghcr.io/taiki-e/rust-cross-toolchain"],
+            "matchUpdateTypes": ["digest"],
+            "groupName": "cross toolchain images"
+        }
+    ]
+}

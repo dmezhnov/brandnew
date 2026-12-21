@@ -1,0 +1,16 @@
+// Writes the job of every target of targets.toml into .github/workflows/publish.yml.
+// Usage: mise run target-jobs
+
+import { readConfig } from '../config/read-config.ts';
+import { putJobs } from './put-jobs.ts';
+import { WORKFLOW_PATH } from './workflow-path.ts';
+
+/** Rewrites the generated parts of publish.yml. */
+async function main(): Promise<void> {
+    const { target, family } = await readConfig();
+    const workflow = await Bun.file(WORKFLOW_PATH).text();
+
+    await Bun.write(WORKFLOW_PATH, putJobs(workflow, target, family));
+}
+
+if (import.meta.main) await main();

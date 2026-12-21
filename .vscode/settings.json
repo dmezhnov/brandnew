@@ -1,0 +1,43 @@
+{
+    "editor.defaultFormatter": "trunk.io",
+    "files.encoding": "utf8",
+    "files.eol": "\n",
+    "editor.tabSize": 4,
+    "editor.insertSpaces": true,
+    "editor.detectIndentation": false,
+    "eslint.options": {
+        "overrideConfigFile": ".trunk/configs/eslint.config.mjs"
+    },
+    "trunk.autoInit": false,
+    "trunk.inlineDecoratorsForAllExtensions": true,
+    "workbench.colorCustomizations": {
+        "activityBar.activeBackground": "#ca7d8b",
+        "activityBar.background": "#ca7d8b",
+        "activityBar.foreground": "#15202b",
+        "activityBar.inactiveForeground": "#15202b99",
+        "activityBarBadge.background": "#c2e3bb",
+        "activityBarBadge.foreground": "#15202b",
+        "commandCenter.border": "#e7e7e799",
+        "sash.hoverBorder": "#ca7d8b",
+        "statusBar.background": "#bb596b",
+        "statusBar.foreground": "#e7e7e7",
+        "statusBarItem.hoverBackground": "#ca7d8b",
+        "statusBarItem.remoteBackground": "#86c777",
+        "statusBarItem.remoteForeground": "#e7e7e7",
+        "titleBar.activeBackground": "#bb596b",
+        "titleBar.activeForeground": "#e7e7e7",
+        "titleBar.inactiveBackground": "#bb596b99",
+        "titleBar.inactiveForeground": "#e7e7e799",
+        "activityBar.activeBorder": "#15202b",
+        "activityBarTop.activeBackground": "#ca7d8b",
+        "activityBarTop.activeBorder": "#15202b",
+        "activityBarTop.background": "#ca7d8b",
+        "activityBarTop.foreground": "#15202b",
+        "activityBarTop.inactiveForeground": "#15202b99",
+        "commandCenter.foreground": "#e7e7e7",
+        "statusBar.debuggingBackground": "#bb596b",
+        "statusBar.debuggingForeground": "#e7e7e7",
+        "statusBar.inactiveBackground": "#bb596b"
+    },
+    "peacock.color": "#bb596b"
+}
