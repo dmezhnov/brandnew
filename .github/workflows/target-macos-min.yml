@@ -1,0 +1,67 @@
+name: Target (macos, min)
+
+# macOS on the oldest supported version: the programs of the release archive and the tests
+# that target-macos.yml built.
+on:
+    workflow_call:
+        inputs:
+            entry:
+                description: The entry of the target in the output of .github/release/plan/plan.bun.ts, as JSON
+                type: string
+                required: true
+
+permissions:
+    contents: read
+
+defaults:
+    run:
+        shell: bash
+
+jobs:
+    ci:
+        runs-on: ${{ fromJSON(inputs.entry).min_runner }}
+        timeout-minutes: 30
+        env:
+            # Only the tools this job uses: no tool appears later on its own (mise x and
+            # mise run would install it, running its postinstall downloads).
+            MISE_AUTO_INSTALL: 'false'
+        steps:
+            - name: Checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+            - name: Download the tests and the archive
+              id: tests
+              uses: ./.github/actions/fetch-tests
+              with:
+                  triple: ${{ fromJSON(inputs.entry).triple }}
+
+            - name: Install mise
+              if: steps.tests.outputs.present == 'true'
+              uses: ./.github/actions/setup-mise
+              with:
+                  install_args: bun
+
+            - name: Test on the oldest supported version
+              id: test
+              if: steps.tests.outputs.present == 'true'
+              timeout-minutes: 20
+              run: mise x -- bun .github/release/test/macos-tests/macos-tests.bun.ts tests/tests.tar.gz dist/*.tar.gz "${{ fromJSON(inputs.entry).min }}"
+
+            # Read by .github/release/publish/release-gate/release-gate.bun.ts, for which a target
+            # without a result has failed.
+            - name: Record the result
+              if: ${{ always() && steps.tests.outputs.present == 'true' }}
+              env:
+                  TEST: ${{ steps.test.outcome }}
+              run: |
+                  mkdir -p results
+                  printf '{"triple":"%s","test":"%s"}\n' "${{ fromJSON(inputs.entry).triple }}" "$TEST" \
+                    > "results/min-${{ fromJSON(inputs.entry).triple }}.json"
+
+            - name: Upload the result
+              if: ${{ always() && steps.tests.outputs.present == 'true' }}
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: result-min-${{ fromJSON(inputs.entry).triple }}
+                  path: results/min-${{ fromJSON(inputs.entry).triple }}.json
+                  if-no-files-found: error
