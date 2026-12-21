@@ -30,7 +30,9 @@
       "description": "trunk plugin source ref",
       "customType": "regex",
       "managerFilePatterns": ["/(^|/)\\.trunk/trunk\\.yaml$/"],
-      "matchStrings": ["ref: (?<currentValue>\\S+)\\n\\s+uri: https://github\\.com/(?<depName>[^\\s]+)"],
+      "matchStrings": [
+        "ref: (?<currentValue>\\S+)\\n\\s+uri: https://github\\.com/(?<depName>[^\\s]+)"
+      ],
       "datasourceTemplate": "github-tags"
     },
     {
