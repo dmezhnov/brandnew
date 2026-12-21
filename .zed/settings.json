@@ -1,0 +1,37 @@
+{
+    "tab_size": 4,
+    "hard_tabs": false,
+    "line_ending": "prefer_lf",
+    "formatter": {
+        "external": {
+            "command": "bun",
+            "arguments": [
+                "scripts/trunk.bun.ts",
+                "format-stdin",
+                "{buffer_path}"
+            ]
+        }
+    },
+    "languages": {
+        "Rust": {
+            "formatter": {
+                "external": {
+                    "command": "rustfmt",
+                    "arguments": [
+                        "--config-path",
+                        ".trunk/configs/.rustfmt.toml"
+                    ]
+                }
+            }
+        }
+    },
+    "lsp": {
+        "eslint": {
+            "settings": {
+                "options": {
+                    "overrideConfigFile": ".trunk/configs/eslint.config.ts"
+                }
+            }
+        }
+    }
+}
