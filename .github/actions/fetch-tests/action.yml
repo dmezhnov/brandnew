@@ -1,0 +1,42 @@
+name: Fetch the tests of a target
+description: The packed tests and the release archive that the job of the target built, into tests/ and dist/
+
+inputs:
+    triple:
+        description: The target
+        required: true
+
+outputs:
+    present:
+        description: Whether there are any; without them the job of the target failed, and the release gate stops the release
+        value: ${{ steps.look.outputs.present }}
+
+runs:
+    using: composite
+    steps:
+        # A pattern, unlike a name, may find nothing.
+        - name: Download the tests
+          uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+          with:
+              pattern: tests-${{ inputs.triple }}
+              path: tests
+              merge-multiple: true
+
+        - name: Download the archive
+          uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+          with:
+              pattern: archive-${{ inputs.triple }}
+              path: dist
+              merge-multiple: true
+
+        # A red job here would keep republish from starting a job again that got no machine.
+        - name: Look for them
+          id: look
+          shell: bash
+          run: |
+              if [ -e tests/tests.tar.gz ] && ls dist/*.tar.gz; then
+                echo "present=true" >> "$GITHUB_OUTPUT"
+              else
+                echo "::warning::the job of the target left no tests or no archive"
+                echo "present=false" >> "$GITHUB_OUTPUT"
+              fi

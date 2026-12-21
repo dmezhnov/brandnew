@@ -1,0 +1,453 @@
+name: Publish
+
+# A push to `test` (mise run republish, later mise publish) is checked here: the
+# linters, the release build and the crate tests, then every release target is built and tested on its own platform
+# (.github/release/targets.toml). Only when every target outside
+# .github/release/non-blocking.toml passed does the run move `main`, tag
+# v<version> and create the GitHub release with the archives and SHA256SUMS; a
+# republish replaces `main` and the release of its version. A red run leaves `main`, the tag
+# and the release untouched.
+on:
+    push:
+        branches:
+            - test
+
+permissions:
+    contents: read
+
+concurrency:
+    group: publish
+    cancel-in-progress: false
+
+defaults:
+    run:
+        shell: bash
+
+jobs:
+    test:
+        name: Test, plan the release
+        runs-on: ubuntu-26.04
+        outputs:
+            version: ${{ steps.version.outputs.version }}
+            tag: ${{ steps.version.outputs.tag }}
+            main: ${{ steps.main.outputs.main }}
+            targets: ${{ steps.plan.outputs.targets }}
+            matrices: ${{ steps.plan.outputs.matrices }}
+            min_matrices: ${{ steps.plan.outputs.min_matrices }}
+            min_runs: ${{ steps.plan.outputs.min_runs }}
+        steps:
+            - name: Checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+            - name: Install mise
+              uses: ./.github/actions/setup-mise
+
+            - name: Record main
+              id: main
+              run: mise x -- bun .github/release/publish/push-main/record-main.bun.ts
+
+            - name: Resolve version
+              id: version
+              run: |
+                  version="$(mise run -q version)"
+                  echo "version=${version}" >> "$GITHUB_OUTPUT"
+                  echo "tag=v${version}" >> "$GITHUB_OUTPUT"
+
+            - name: Ensure release tag is new or republished
+              run: mise x -- bun .github/release/publish/check-tag/check-tag.bun.ts "${{ steps.version.outputs.tag }}"
+
+            - name: Lint
+              run: mise lint
+
+            - name: Build
+              run: mise build
+
+            - name: Test
+              run: mise test
+
+            - name: Check the crate packages for crates.io
+              run: mise x -- cargo publish --dry-run --locked
+
+            # The settings of every target below; the expected target_os/target_arch come from rustc.
+            - name: Plan the release
+              id: plan
+              run: mise x -- bun .github/release/plan/plan.bun.ts
+
+    # One matrix per family (a box in the graph of the run), written by mise run target-jobs from .github/release/targets.toml.
+    # targets: begin
+    macos:
+        name: ${{ matrix.target.name }}
+        needs: test
+        strategy:
+            fail-fast: false
+            matrix:
+                target: ${{ fromJSON(needs.test.outputs.matrices)['macos'] }}
+        uses: ./.github/workflows/target-macos.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)[matrix.target.triple]) }}
+            version: ${{ needs.test.outputs.version }}
+
+    macos-min:
+        name: ${{ matrix.target.name }}
+        needs:
+            - test
+            - macos
+        if: ${{ !cancelled() && needs.test.result == 'success' }}
+        strategy:
+            fail-fast: false
+            matrix:
+                target: ${{ fromJSON(needs.test.outputs.min_matrices)['macos'] }}
+        uses: ./.github/workflows/target-macos-min.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)[matrix.target.triple]) }}
+
+    windows:
+        name: ${{ matrix.target.name }}
+        needs: test
+        strategy:
+            fail-fast: false
+            matrix:
+                target: ${{ fromJSON(needs.test.outputs.matrices)['windows'] }}
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)[matrix.target.triple]) }}
+            version: ${{ needs.test.outputs.version }}
+
+    linux:
+        name: ${{ matrix.target.name }}
+        needs: test
+        strategy:
+            fail-fast: false
+            matrix:
+                target: ${{ fromJSON(needs.test.outputs.matrices)['linux'] }}
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)[matrix.target.triple]) }}
+            version: ${{ needs.test.outputs.version }}
+
+    linux-min:
+        name: ${{ matrix.target.name }}
+        needs:
+            - test
+            - linux
+        if: ${{ !cancelled() && needs.test.result == 'success' }}
+        strategy:
+            fail-fast: false
+            matrix:
+                target: ${{ fromJSON(needs.test.outputs.min_matrices)['linux'] }}
+        uses: ./.github/workflows/target-sct-min.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)[matrix.target.triple]) }}
+
+    windows-min:
+        name: Windows Server 2016
+        needs:
+            - test
+            - windows
+        if: ${{ !cancelled() && needs.test.result == 'success' }}
+        uses: ./.github/workflows/windows-min.yml
+        with:
+            iso: ${{ toJSON(fromJSON(needs.test.outputs.min_runs)['windows'].iso) }}
+            min: ${{ fromJSON(needs.test.outputs.min_runs)['windows'].min }}
+            triples: ${{ fromJSON(needs.test.outputs.min_runs)['windows'].triples }}
+            version: ${{ needs.test.outputs.version }}
+
+    freebsd:
+        name: ${{ matrix.target.name }}
+        needs: test
+        strategy:
+            fail-fast: false
+            matrix:
+                target: ${{ fromJSON(needs.test.outputs.matrices)['freebsd'] }}
+        uses: ./.github/workflows/target-vm.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)[matrix.target.triple]) }}
+            version: ${{ needs.test.outputs.version }}
+
+    freebsd-min:
+        name: ${{ matrix.target.name }}
+        needs:
+            - test
+            - freebsd
+        if: ${{ !cancelled() && needs.test.result == 'success' }}
+        strategy:
+            fail-fast: false
+            matrix:
+                target: ${{ fromJSON(needs.test.outputs.min_matrices)['freebsd'] }}
+        uses: ./.github/workflows/target-vm-min.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)[matrix.target.triple]) }}
+
+    illumos:
+        name: ${{ matrix.target.name }}
+        needs: test
+        strategy:
+            fail-fast: false
+            matrix:
+                target: ${{ fromJSON(needs.test.outputs.matrices)['illumos'] }}
+        uses: ./.github/workflows/target-vm.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)[matrix.target.triple]) }}
+            version: ${{ needs.test.outputs.version }}
+
+    illumos-min:
+        name: ${{ matrix.target.name }}
+        needs:
+            - test
+            - illumos
+        if: ${{ !cancelled() && needs.test.result == 'success' }}
+        strategy:
+            fail-fast: false
+            matrix:
+                target: ${{ fromJSON(needs.test.outputs.min_matrices)['illumos'] }}
+        uses: ./.github/workflows/target-vm-min.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)[matrix.target.triple]) }}
+
+    ohos:
+        name: ${{ matrix.target.name }}
+        needs: test
+        strategy:
+            fail-fast: false
+            matrix:
+                target: ${{ fromJSON(needs.test.outputs.matrices)['ohos'] }}
+        uses: ./.github/workflows/target-ohos.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)[matrix.target.triple]) }}
+            version: ${{ needs.test.outputs.version }}
+
+    netbsd:
+        name: ${{ matrix.target.name }}
+        needs: test
+        strategy:
+            fail-fast: false
+            matrix:
+                target: ${{ fromJSON(needs.test.outputs.matrices)['netbsd'] }}
+        uses: ./.github/workflows/target-vm.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)[matrix.target.triple]) }}
+            version: ${{ needs.test.outputs.version }}
+
+    netbsd-min:
+        name: ${{ matrix.target.name }}
+        needs:
+            - test
+            - netbsd
+        if: ${{ !cancelled() && needs.test.result == 'success' }}
+        strategy:
+            fail-fast: false
+            matrix:
+                target: ${{ fromJSON(needs.test.outputs.min_matrices)['netbsd'] }}
+        uses: ./.github/workflows/target-vm-min.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)[matrix.target.triple]) }}
+
+    solaris:
+        name: ${{ matrix.target.name }}
+        needs: test
+        strategy:
+            fail-fast: false
+            matrix:
+                target: ${{ fromJSON(needs.test.outputs.matrices)['solaris'] }}
+        uses: ./.github/workflows/target-vm.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)[matrix.target.triple]) }}
+            version: ${{ needs.test.outputs.version }}
+
+    android:
+        name: ${{ matrix.target.name }}
+        needs: test
+        strategy:
+            fail-fast: false
+            matrix:
+                target: ${{ fromJSON(needs.test.outputs.matrices)['android'] }}
+        uses: ./.github/workflows/target-sct.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)[matrix.target.triple]) }}
+            version: ${{ needs.test.outputs.version }}
+
+    android-min:
+        name: ${{ matrix.target.name }}
+        needs:
+            - test
+            - android
+        if: ${{ !cancelled() && needs.test.result == 'success' }}
+        strategy:
+            fail-fast: false
+            matrix:
+                target: ${{ fromJSON(needs.test.outputs.min_matrices)['android'] }}
+        uses: ./.github/workflows/target-sct-min.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)[matrix.target.triple]) }}
+
+    fuchsia:
+        name: ${{ matrix.target.name }}
+        needs: test
+        strategy:
+            fail-fast: false
+            matrix:
+                target: ${{ fromJSON(needs.test.outputs.matrices)['fuchsia'] }}
+        uses: ./.github/workflows/target-fuchsia.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)[matrix.target.triple]) }}
+            version: ${{ needs.test.outputs.version }}
+
+    redox:
+        name: ${{ matrix.target.name }}
+        needs: test
+        strategy:
+            fail-fast: false
+            matrix:
+                target: ${{ fromJSON(needs.test.outputs.matrices)['redox'] }}
+        uses: ./.github/workflows/target-vm.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)[matrix.target.triple]) }}
+            version: ${{ needs.test.outputs.version }}
+
+    openbsd:
+        name: ${{ matrix.target.name }}
+        needs: test
+        strategy:
+            fail-fast: false
+            matrix:
+                target: ${{ fromJSON(needs.test.outputs.matrices)['openbsd'] }}
+        uses: ./.github/workflows/target-vm.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)[matrix.target.triple]) }}
+            version: ${{ needs.test.outputs.version }}
+
+    cygwin:
+        name: ${{ matrix.target.name }}
+        needs: test
+        strategy:
+            fail-fast: false
+            matrix:
+                target: ${{ fromJSON(needs.test.outputs.matrices)['cygwin'] }}
+        uses: ./.github/workflows/target-cygwin.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)[matrix.target.triple]) }}
+            version: ${{ needs.test.outputs.version }}
+
+    dragonfly:
+        name: ${{ matrix.target.name }}
+        needs: test
+        strategy:
+            fail-fast: false
+            matrix:
+                target: ${{ fromJSON(needs.test.outputs.matrices)['dragonfly'] }}
+        uses: ./.github/workflows/target-vm.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)[matrix.target.triple]) }}
+            version: ${{ needs.test.outputs.version }}
+
+    dragonfly-min:
+        name: ${{ matrix.target.name }}
+        needs:
+            - test
+            - dragonfly
+        if: ${{ !cancelled() && needs.test.result == 'success' }}
+        strategy:
+            fail-fast: false
+            matrix:
+                target: ${{ fromJSON(needs.test.outputs.min_matrices)['dragonfly'] }}
+        uses: ./.github/workflows/target-vm-min.yml
+        with:
+            entry: ${{ toJSON(fromJSON(needs.test.outputs.targets)[matrix.target.triple]) }}
+    # targets: end
+
+    release:
+        name: Move main, release
+        needs:
+            - test
+            # needs: begin
+            - macos
+            - macos-min
+            - windows
+            - linux
+            - linux-min
+            - windows-min
+            - freebsd
+            - freebsd-min
+            - illumos
+            - illumos-min
+            - ohos
+            - netbsd
+            - netbsd-min
+            - solaris
+            - android
+            - android-min
+            - fuchsia
+            - redox
+            - openbsd
+            - cygwin
+            - dragonfly
+            - dragonfly-min
+            # needs: end
+        # Runs after failed target jobs too: the gate decides, from their results.
+        if: always() && needs.test.result == 'success'
+        runs-on: ubuntu-26.04
+        permissions:
+            contents: write
+        env:
+            # Only the tools this job uses: no tool appears later on its own (mise x and
+            # mise run would install it, running its postinstall downloads).
+            MISE_AUTO_INSTALL: 'false'
+        steps:
+            # Pushing through the deploy key, not GITHUB_TOKEN: GitHub refuses a
+            # GITHUB_TOKEN push that brings changes to .github/workflows/.
+            - name: Checkout the tested commit
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  fetch-depth: 0
+                  ref: ${{ github.sha }}
+                  ssh-key: ${{ secrets.RELEASE_SSH_KEY }}
+
+            - name: Install mise
+              uses: ./.github/actions/setup-mise
+              with:
+                  install_args: bun
+
+            - name: Download the target results
+              uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  pattern: result-*
+                  path: results
+                  merge-multiple: true
+
+            - name: Download the archives
+              uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  pattern: archive-*
+                  path: dist
+                  merge-multiple: true
+
+            # Fails when a target outside non-blocking.toml failed or reported nothing.
+            - name: Release gate
+              run: mise x -- bun .github/release/publish/release-gate/release-gate.bun.ts results "$RUNNER_TEMP/gate-notes.md" "$RUNNER_TEMP/publish.txt"
+
+            - name: Collect the release assets
+              run: mise x -- bun .github/release/publish/assets/assets.bun.ts "${{ needs.test.outputs.version }}" "$RUNNER_TEMP/publish.txt" dist "$RUNNER_TEMP/assets"
+
+            # The release notes are the message of the release commit, plus the
+            # targets the gate left out.
+            - name: Upload the release as a draft
+              env:
+                  GH_REPO: ${{ github.repository }}
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  git log -1 --format=%B > "$RUNNER_TEMP/notes.md"
+                  cat "$RUNNER_TEMP/gate-notes.md" >> "$RUNNER_TEMP/notes.md"
+                  mise x -- bun .github/release/publish/github-release/upload-draft.bun.ts "${{ needs.test.outputs.tag }}" "brandnew ${{ needs.test.outputs.version }}" "$RUNNER_TEMP/notes.md" "$RUNNER_TEMP/assets"
+
+            # A commit on top of main fast-forwards it, the single commit of a
+            # republish replaces it. If main moved during the run, nothing is pushed.
+            - name: Push main and tag
+              run: |
+                  git remote set-url origin "git@github.com:${GITHUB_REPOSITORY}.git"
+                  mise x -- bun .github/release/publish/push-main/push-main.bun.ts "${{ needs.test.outputs.tag }}" "${{ needs.test.outputs.main }}"
+
+            - name: Publish the draft in place of the old release
+              env:
+                  GH_REPO: ${{ github.repository }}
+                  GH_TOKEN: ${{ github.token }}
+              run: mise x -- bun .github/release/publish/github-release/publish-draft.bun.ts "${{ needs.test.outputs.tag }}"

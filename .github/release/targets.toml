@@ -1,0 +1,904 @@
+# Every target brandnew is released for: built and tested on its own platform.
+# Scope: Tier 1 and Tier 2 targets with std and an OS command line, plus the Tier 3
+# BSD and Cygwin targets (https://doc.rust-lang.org/rustc/platform-support.html).
+# Tier 3 targets build with the pinned nightly and -Zbuild-std; the rest with stable.
+# family: how the target is tested (native runner, VM, emulator).
+# job: the workflow .github/workflows/target-<job>.yml that builds and tests a target of the family (sct = taiki-e/setup-cross-toolchain-action). After a new family or a change of this field: mise run target-jobs.
+# dt_flags_1: DF_1_* flags the family's oldest loader accepts; other bits are cleared after linking.
+# msys2: the MSYS2 environment whose gcc links the target, on a Windows runner that lacks that gcc.
+# zig_sibling: a target setup-cross-toolchain-action does not support; the action is set up for this sibling, whose QEMU and C library run the target, and zig (cargo-zigbuild) links it. Zig links every Linux gnu target too, unless it has a toolchain_image.
+# min: the oldest OS version the target's tests run on; a target's own min overrides its family's, one of the two is required. Chosen by hand, never moved by Renovate:
+#   "glibc <version>" for a Linux gnu target: Rust's own minimum (the platform page above); the program is linked for it. Newer than Rust's where no linker offers that one: the powerpc targets, which zig cannot link for one older than 2.32 or at all. The toolchain_image of sparc64 has 2.27, but the programs ask for nothing newer than min; those zig links crash at their start;
+#   "static" for a Linux musl target: a static program has no oldest version;
+#   "max": the newest version is the only one the tests run on;
+#   otherwise the version of the OS; in a family with vm, the release of the guest.
+# A program that asks for a newer version than min fails the build (.github/release/build/check-min/check-min.bun.ts).
+# name: the family's name in the table of README.md. After a change of name, min, max or a vm's release: mise run readme-systems.
+# min_name: min as that table names it, where it says more than min; in parentheses the Windows for PCs with the same build number.
+# max: the newest version the tests run on, as that table names it; a target's own max overrides its family's. Required, but not allowed with vm, whose release it is. The CI job fails when its tests run on another one (check-max.bun.ts; ohos-tests.bun.ts; tests/platform.rs for a glibc).
+# min_test_threads: how many tests run at once in the VM with the release min, where it cannot run as many as it has CPUs.
+# min_libs: the packages of an old Debian (of Ubuntu for aarch64, which Debian had not yet) with the C library of min and with libgcc; the tests run a second time on nothing but them (.github/release/test/old-glibc/old-glibc.bun.ts), and a toolchain_image links with them. Required where min is a glibc.
+# min_runner: the GitHub runner with the min of a macOS target, where the same programs and tests run a second time (target-macos-min.yml).
+# min_iso: the installation disk of the min of the Windows family: one VM job (windows-min.yml) installs it and runs the same programs and tests of all targets with that min a second time.
+# built_for: the oldest macOS a program may ask for, Rust's own minimum; no runner has a macOS that old, so the tests run on min only.
+# libs: the libraries (globs, DLLs in lower case) that are a part of the family's system; a program that needs another one fails the build.
+# test_runner: the .github/release/test/*-runner/*-runner.bun.ts that runs the tests where plain cargo test cannot.
+# paused: the family's jobs do not run while the jobs of other families are being made; the release gate blocks until it is removed.
+# vm: the guest OS and release that test the family (AnyVM), and the number of its cores (cpus) where AnyVM's default does not do; its targets name:
+#   vm_arch: the architecture of the guest;
+#   vm_cpu: its QEMU CPU model where the default one cannot run the target's programs;
+#   vm_libs: libraries copied from the target's sysroot because the guest lacks them;
+#   vm_root: the OS's base set for the target's architecture, when the guest is of another one; the tests run in a chroot with it;
+#   min_vm: how the guest differs on which the tests run a second time, the one of the release min: its architecture (arch) and base set (root, required with vm_root). image: the cloud image (.raw.zst, set up by cloud-init) of min, where AnyVM has no guest of it. downgrade: the newer release (from) whose guest AnyVM has and the sets (.tar.xz: the kernel, the base set, the 32-bit libraries) of min that are written over it, for NetBSD and FreeBSD without a guest of min. mmio: true = the disk and the network card are not on the PCI bus, which the kernel of min cannot use;
+#   test_threads: how many tests run at once, where the guest cannot run as many as it has CPUs: NetBSD on riscv64 now and then gives a command the arguments of another one that starts at the same time;
+#   static_link: true = a fully static, position-dependent program: no shared library, no loader;
+#   thread_name: true = min has no pthread_setname_np, which Rust names threads with: one of our own is linked into programs with threads (thread-name.bun.ts);
+#   link_min: true = toolchain_image is of a newer release than min, and the programs would ask for its functions: they are linked with the libraries of min, from the sets of min_vm.downgrade (min-libs.bun.ts);
+#   libc_image: the disk image of the OS whose C library replaces the one of toolchain_image, too old for the OS (redox-libc.bun.ts);
+#   sysroot_image: where no toolchain_image exists, the SD card image of the OS: its libraries link the target and fill the chroot the tests run in (freebsd-sysroot.bun.ts);
+#   toolchain_image: the image with the target's linker and sysroot. The number after the triple is the OS version it links for, the oldest the image offers where the OS keeps old binaries working.
+# runner: the GitHub runner of the target's jobs; a target's own runner overrides its family's.
+
+[family.linux]
+name = "Linux"
+max = "glibc 2.43"
+runner = "ubuntu-26.04"
+job = "sct"
+libs = [
+  "ld*.so.*",
+  "libc.so.6",
+  "libdl.so.2",
+  "libgcc_s.so.1",
+  "libm.so.6",
+  "libpthread.so.0",
+  "libresolv.so.2",
+  "librt.so.1",
+  "libutil.so.1",
+]
+
+[family.windows]
+name = "Windows"
+min_name = "Server 2016 (10 1607)"
+max = "Server 2025 (11 24H2)"
+runner = "windows-2025"
+job = "sct"
+libs = [
+  "api-ms-win-core-*.dll",
+  "api-ms-win-crt-*.dll",
+  "bcryptprimitives.dll",
+  "kernel32.dll",
+  "msvcrt.dll",
+  "ntdll.dll",
+  "userenv.dll",
+  "ws2_32.dll",
+]
+min = "Server 2016"
+min_iso = { url = "https://software-static.download.prss.microsoft.com/pr/download/Windows_Server_2016_Datacenter_EVAL_en-us_14393_refresh.ISO", sha512 = "25211cd6ca7179dd065da77386027196235a43faa41cdb73201d7cc785f7597e79c231ff8f78ea570706e89da425343101309a5575cb269dcc97d35583040731" }
+
+[family.macos]
+name = "macOS"
+max = "26"
+runner = "macos-26-intel"
+job = "macos"
+libs = ["/usr/lib/libSystem.B.dylib"]
+min = "15"
+
+[family.android]
+name = "Android"
+max = "7.0"
+runner = "ubuntu-26.04"
+job = "sct"
+libs = ["libc.so", "libdl.so"]
+min = "5.0"
+# Android 6.0-7.1 loaders warn on every run about any other DT_FLAGS_1 bit (lld sets PIE).
+dt_flags_1 = ["NOW", "GLOBAL", "NODELETE"]
+# Every target also runs its tests on the system image in its old_image (Android 5.0).
+old_image_required = true
+
+[family.ohos]
+name = "OpenHarmony"
+max = "7.0"
+runner = "ubuntu-26.04"
+job = "ohos"
+libs = ["libc.so"]
+min = "max"
+
+[family.cygwin]
+name = "Cygwin"
+max = "3.6"
+runner = "windows-2025"
+job = "cygwin"
+libs = ["cyggcc_s-seh-1.dll", "cygwin1.dll", "kernel32.dll"]
+min = "max"
+
+[family.freebsd]
+name = "FreeBSD"
+runner = "ubuntu-26.04"
+job = "vm"
+libs = ["libc.so.7", "libgcc_s.so.1", "libthr.so.3"]
+min = "12.0"
+vm = { os = "freebsd", release = "15.2" }
+
+[family.netbsd]
+name = "NetBSD"
+runner = "ubuntu-26.04"
+job = "vm"
+libs = ["libc.so.12", "libgcc_s.so.1", "libpthread.so.1"]
+min = "9.0"
+# The loader of 9.0 now and then hangs or breaks a command that a program with several threads starts.
+min_test_threads = 1
+vm = { os = "netbsd", release = "11.1" }
+
+[family.openbsd]
+name = "OpenBSD"
+runner = "ubuntu-26.04"
+job = "vm"
+libs = ["libc++abi.so.*", "libc.so.*", "libpthread.so.*"]
+min = "max"
+vm = { os = "openbsd", release = "8.0" }
+
+[family.dragonfly]
+name = "DragonFly BSD"
+runner = "ubuntu-26.04"
+job = "vm"
+libs = ["libc.so.8"]
+min = "6.4.0"
+vm = { os = "dragonflybsd", release = "6.4.2" }
+
+[family.illumos]
+name = "illumos (OmniOS)"
+runner = "ubuntu-26.04"
+job = "vm"
+libs = [
+  "libc.so.1",
+  "libgcc_s.so.1",
+  "liblgrp.so.1",
+  "libm.so.2",
+  "libnsl.so.1",
+  "libpthread.so.1",
+  "libresolv.so.2",
+  "librt.so.1",
+  "libsendfile.so.1",
+  "libsocket.so.1",
+  "libssp.so.0",
+  "libumem.so.1",
+]
+min = "r151044"
+vm = { os = "omnios", release = "r151060" }
+
+[family.solaris]
+name = "Solaris"
+runner = "ubuntu-26.04"
+job = "vm"
+libs = [
+  "libc.so.1",
+  "libgcc_s.so.1",
+  "liblgrp.so.1",
+  "libm.so.2",
+  "libpthread.so.1",
+  "libresolv.so.2",
+  "librt.so.1",
+  "libsendfile.so.1",
+  "libsocket.so.1",
+]
+min = "max"
+vm = { os = "solaris", release = "11.4" }
+
+[family.fuchsia]
+name = "Fuchsia"
+max = "34"
+runner = "ubuntu-26.04"
+job = "fuchsia"
+libs = ["libc.so", "libfdio.so", "libzircon.so"]
+min = "max"
+
+[family.redox]
+name = "Redox"
+runner = "ubuntu-26.04"
+job = "vm"
+libs = []
+min = "max"
+# With several cores the whole guest hangs now and then when programs start.
+vm = { os = "redox", release = "0.9.0", cpus = 1 }
+
+[[target]]
+triple = "aarch64-apple-darwin"
+tier = 1
+family = "macos"
+built_for = "11.0"
+runner = "macos-26"
+min_runner = "macos-15"
+
+[[target]]
+triple = "aarch64-pc-windows-msvc"
+tier = 1
+family = "windows"
+min = "max"
+max = "11 25H2"
+runner = "windows-11-arm"
+
+[[target]]
+triple = "aarch64-unknown-linux-gnu"
+tier = 1
+family = "linux"
+min = "glibc 2.17"
+min_libs = [
+  { url = "https://old-releases.ubuntu.com/ubuntu/pool/main/e/eglibc/libc6_2.17-93ubuntu4_arm64.deb", sha512 = "00e114af4c3f0d27454b845f60a4b3f6778691d3b3a84ce23d18321091233bf996b7278ba785b7fab5a5aa0de61b0699266867d7dc2c2ba1887066660e3756fc" },
+  { url = "https://old-releases.ubuntu.com/ubuntu/pool/main/g/gcc-4.8/libgcc1_4.8.1-10ubuntu8_arm64.deb", sha512 = "1c86672b135b74501e22192d06c3fc2556fa952936bb0d8c4378a02bc3b7485ca1384720f306d5692bead2d1e766cdd7cc96969f6ac330638a511e9d5ad9ec51" },
+]
+
+[[target]]
+triple = "i686-unknown-linux-gnu"
+tier = 1
+family = "linux"
+min = "glibc 2.17"
+min_libs = [
+  { url = "https://snapshot.debian.org/archive/debian/20131129T215744Z/pool/main/e/eglibc/libc6_2.17-97_i386.deb", sha512 = "0f282a643c71cf689402668d60b6cae5c1c3cb3daccbb289f7e24d62ddc9001243c0e150f2a0c7f09aa46fdbaf79225f03921d9c2fa8ff70d3b1f1d5f474eeee" },
+  { url = "https://snapshot.debian.org/archive/debian/20131213T160912Z/pool/main/g/gcc-4.8/libgcc1_4.8.2-10_i386.deb", sha512 = "4cd1fba006792de0ae329cf58e9602139db6ee329a3f153e3655f445e4510b599be6df06a544e1d751823661e7c037cc30d59a6210dea175954f07d646d6de1a" },
+]
+
+[[target]]
+triple = "x86_64-pc-windows-gnu"
+tier = 1
+family = "windows"
+
+[[target]]
+triple = "x86_64-pc-windows-msvc"
+tier = 1
+family = "windows"
+
+[[target]]
+triple = "x86_64-unknown-linux-gnu"
+tier = 1
+family = "linux"
+min = "glibc 2.17"
+min_libs = [
+  { url = "https://snapshot.debian.org/archive/debian/20131129T215744Z/pool/main/e/eglibc/libc6_2.17-97_amd64.deb", sha512 = "679bdc71238b8060587e78a9a162802eeb206f8ae0e70753bc8c60490edc01f18583373415554cfde05ef6d748757f83e9f9ca3e18301ead1df725c7209b2f23" },
+  { url = "https://snapshot.debian.org/archive/debian/20131213T160912Z/pool/main/g/gcc-4.8/libgcc1_4.8.2-10_amd64.deb", sha512 = "f68b9a18a6a08d3df45a3035e205cc208e5929adeec9082ec6adda1713502fa50cbf63a0f7a80c83d78d5c4e6fbc237e76e882c9d634c42885160b4e7140324f" },
+]
+
+[[target]]
+triple = "i686-pc-windows-msvc"
+tier = 1
+family = "windows"
+
+[[target]]
+triple = "aarch64-pc-windows-gnullvm"
+tier = 2
+family = "windows"
+min = "max"
+max = "11 25H2"
+runner = "windows-11-arm"
+
+[[target]]
+triple = "aarch64-unknown-freebsd"
+tier = 2
+family = "freebsd"
+vm_arch = "aarch64"
+thread_name = true
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:aarch64-unknown-freebsd12-dev-amd64@sha256:97e69044375a53d4695659ff064db906852c418d4101d8355dc2da1e3e19a08f"
+
+[target.min_vm]
+mmio = true
+
+[target.min_vm.downgrade]
+from = "12.4"
+sets = [
+  { url = "https://github.com/dmezhnov/brandnew/releases/download/test-images/FreeBSD-12.0-arm64-kernel.txz", sha512 = "95757dfba83fa188305011751528bf860f5d1f03e5b8f5886a162eb2769f9294bcaa79484bf3f72867ed4b5d927c37e71d6eda6d2050ba1cbe567e9e97279fa6" },
+  { url = "https://github.com/dmezhnov/brandnew/releases/download/test-images/FreeBSD-12.0-arm64-base.txz", sha512 = "f80e71ef2637948a3588313775ef8286adeca727e77175d40c6a4b8ee5b26648545db709a91fd8e157467d5a0d09664643754575eac1754ab218c86a647faa6b" },
+]
+
+[[target]]
+triple = "aarch64-unknown-linux-musl"
+tier = 2
+family = "linux"
+min = "static"
+
+[[target]]
+triple = "arm-unknown-linux-gnueabi"
+tier = 2
+family = "linux"
+min = "glibc 2.17"
+min_libs = [
+  { url = "https://snapshot.debian.org/archive/debian/20131130T095229Z/pool/main/e/eglibc/libc6_2.17-97_armel.deb", sha512 = "a78935d5c154663c2d703f5ce778b9cbafe8c1af8b51c549762f089c78a0287db94f2f4fecf7ed28e71e75048151f4f709e54e01a1a0183a5b1a2f6b24b40586" },
+  { url = "https://snapshot.debian.org/archive/debian/20131217T095741Z/pool/main/g/gcc-4.8/libgcc1_4.8.2-10_armel.deb", sha512 = "e85875c02b88cf14d432803ab4d76f04ad5fb3f7c949b8c06ba55a1be6c143a753375aac2a135c181d66e95880d00f388b5f44abcef3f9f31372a9ea56bef88a" },
+]
+
+[[target]]
+triple = "arm-unknown-linux-gnueabihf"
+tier = 2
+family = "linux"
+min = "glibc 2.17"
+min_libs = [
+  { url = "https://snapshot.debian.org/archive/debian/20131130T095229Z/pool/main/e/eglibc/libc6_2.17-97_armhf.deb", sha512 = "5ff0acb479d7c4199e4a74b9ecfde98fa46283acc603b1e833f140adbe5c857f10979ae54398c2e13956be649a7551328f0fa98d32d60b1a05534610587f55ec" },
+  { url = "https://snapshot.debian.org/archive/debian/20131216T095232Z/pool/main/g/gcc-4.8/libgcc1_4.8.2-10_armhf.deb", sha512 = "199691e5ba3e932213aae0f0a0c37b9570e6abf7b25e97da2936750364a00c6f5d007095774bfc51310f5abbae2dd12743dfc8332270ffec85a65fafb00df336" },
+]
+zig_sibling = "armv7-unknown-linux-gnueabihf"
+
+[[target]]
+triple = "armv7-unknown-linux-gnueabihf"
+tier = 2
+family = "linux"
+min = "glibc 2.17"
+min_libs = [
+  { url = "https://snapshot.debian.org/archive/debian/20131130T095229Z/pool/main/e/eglibc/libc6_2.17-97_armhf.deb", sha512 = "5ff0acb479d7c4199e4a74b9ecfde98fa46283acc603b1e833f140adbe5c857f10979ae54398c2e13956be649a7551328f0fa98d32d60b1a05534610587f55ec" },
+  { url = "https://snapshot.debian.org/archive/debian/20131216T095232Z/pool/main/g/gcc-4.8/libgcc1_4.8.2-10_armhf.deb", sha512 = "199691e5ba3e932213aae0f0a0c37b9570e6abf7b25e97da2936750364a00c6f5d007095774bfc51310f5abbae2dd12743dfc8332270ffec85a65fafb00df336" },
+]
+
+[[target]]
+triple = "loongarch64-unknown-linux-gnu"
+tier = 2
+family = "linux"
+min = "glibc 2.36"
+max = "glibc 2.40"
+min_libs = [
+  { url = "https://snapshot.debian.org/archive/debian-ports/20230627T143236Z/pool-loong64/main/g/glibc/libc6_2.36-9+loong64_loong64.deb", sha512 = "9840cc9fa1a77bdd3061c2ef890974180140f44e0ea20fe05c9752cb0ad864285d650d5efbdb051a07f4e4d458ae1d9cefc1a6e34ace36433fa8462be9100f48" },
+  { url = "https://snapshot.debian.org/archive/debian-ports/20230628T140851Z/pool-loong64/main/g/gcc-12/libgcc-s1_12.2.0-14+loong64_loong64.deb", sha512 = "23752e92b9bba3ca89b3b1ff35b2cf56b020d617f6c706b4c6c2a876e2b83b3bdc98db6ae607f2dcebd975228affb2376392bee5a5c874f589af8a5090eec6b0" },
+]
+
+[[target]]
+triple = "loongarch64-unknown-linux-musl"
+tier = 2
+family = "linux"
+min = "static"
+zig_sibling = "loongarch64-unknown-linux-gnu"
+
+[[target]]
+triple = "powerpc-unknown-linux-gnu"
+tier = 2
+family = "linux"
+min = "glibc 2.27"
+min_libs = [
+  { url = "https://snapshot.debian.org/archive/debian/20180330T054232Z/pool/main/g/glibc/libc6_2.27-3_powerpc.deb", sha512 = "ee378f4f6fc5815d15493ae62e138fcb0d4c92f646cac8689f08f5f73e7f4b513658df99be75850918b145fcf84b6df0e744a17ce3cea0a400d80c6892a33b62" },
+  { url = "https://snapshot.debian.org/archive/debian/20180403T054548Z/pool/main/g/gcc-8/libgcc1_8-20180402-1_powerpc.deb", sha512 = "afdbdb148244e5ca94be0b56ed27abcceef58fcc721320357b0166a80ec9ccacad29ef705b8389b906e3baa38fdf5cdd2ecec7e8b42688157d660e2de60d867a" },
+]
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:powerpc-unknown-linux-gnu-dev-amd64@sha256:1bdfac30b1eb42593b4d794da78bab5bfaf0fc7b65e371d25601a64b5d9c38f2"
+
+[[target]]
+triple = "powerpc64-unknown-linux-gnu"
+tier = 2
+family = "linux"
+min = "glibc 2.27"
+min_libs = [
+  { url = "https://snapshot.debian.org/archive/debian-ports/20180330T141109Z/pool-ppc64/main/g/glibc/libc6_2.27-3_ppc64.deb", sha512 = "e836e4cfc1adc6133b86981551cab70fd9d61091c529420602f631cb2a93d439bee5397da74ee84472661305dd5ba08f0056028cc80651160357661a21d16035" },
+  { url = "https://snapshot.debian.org/archive/debian-ports/20180403T020503Z/pool-ppc64/main/g/gcc-8/libgcc1_8-20180402-1_ppc64.deb", sha512 = "fe4cb3d9bb133e461004e064dada81c0e45838ac77b3b948f3e8c6b8dd84fa8d672bfb3d00aa9d153cad96bb867326a3953e6c8dd4693ad7b21737592350b508" },
+]
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:powerpc64-unknown-linux-gnu-dev-amd64@sha256:d03566a7bd83b95da3d990626d59537b2dc95abb8be8864d5b6d00a62a13ce3f"
+
+[[target]]
+triple = "powerpc64-unknown-linux-musl"
+tier = 2
+family = "linux"
+min = "static"
+zig_sibling = "powerpc64-unknown-linux-gnu"
+
+[[target]]
+triple = "powerpc64le-unknown-linux-gnu"
+tier = 2
+family = "linux"
+min = "glibc 2.27"
+min_libs = [
+  { url = "https://snapshot.debian.org/archive/debian/20180330T054232Z/pool/main/g/glibc/libc6_2.27-3_ppc64el.deb", sha512 = "2ec23e0c7b57b6558a70281018254d98edfd2d2455a4c16821951dffd3e761df8600341f4ab074141692215f9e947feaf40c5b273ede33514c7e9a2260c90530" },
+  { url = "https://snapshot.debian.org/archive/debian/20180403T054548Z/pool/main/g/gcc-8/libgcc1_8-20180402-1_ppc64el.deb", sha512 = "494f4aad87e9d3c1f57261301c8e1d8f44f67082a713bfdd290bc9a99d30124fcf4499156de5ab6a0dee8866c97f1310adc9d9850ae92395bf2c134e8ed41e25" },
+]
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:powerpc64le-unknown-linux-gnu-dev-amd64@sha256:c34fc5da14982d748468476f938b8d51d68bb6ca82184f6007ac3c61695693e6"
+
+[[target]]
+triple = "powerpc64le-unknown-linux-musl"
+tier = 2
+family = "linux"
+min = "static"
+
+[[target]]
+triple = "riscv64gc-unknown-linux-gnu"
+tier = 2
+family = "linux"
+min = "glibc 2.29"
+min_libs = [
+  { url = "https://snapshot.debian.org/archive/debian-ports/20200205T210203Z/pool-riscv64/main/g/glibc/libc6_2.29-10_riscv64.deb", sha512 = "e7a363f0e12209e13dc7bdc876cb04c072f468f20f96a62f29bbc2a6a2fd272c5baebc407432898b298ccc684ff6f8e222021ab3af477b8917bc37d366ea58b6" },
+  { url = "https://snapshot.debian.org/archive/debian-ports/20200105T030952Z/pool-riscv64/main/g/gcc-9/libgcc1_9.2.1-22_riscv64.deb", sha512 = "62bc773cc82ed9c0b30bd9e2289ca5a2d62adcc2102e6576df9f54c0c145207572c34449eb5ce862ce0b84aab49d474c9d4d2b8594c31906578ca1f4e28199dc" },
+]
+
+[[target]]
+triple = "riscv64gc-unknown-linux-musl"
+tier = 2
+family = "linux"
+min = "static"
+
+[[target]]
+triple = "s390x-unknown-linux-gnu"
+tier = 2
+family = "linux"
+min = "glibc 2.17"
+min_libs = [
+  { url = "https://snapshot.debian.org/archive/debian/20131129T215744Z/pool/main/e/eglibc/libc6_2.17-97_s390x.deb", sha512 = "b7d140ce5589fe2fb820b0b7a3df9f98eabfa82868f5384b408d39efa4a1cab3c461c5004835d68ebce6e38f20b210d14de85cf4e8a75ff0c942c784a782e79f" },
+  { url = "https://snapshot.debian.org/archive/debian/20131214T040030Z/pool/main/g/gcc-4.8/libgcc1_4.8.2-10_s390x.deb", sha512 = "58d1938e88bc722592678ef108f2399b799f91384e9a49dd8aed3f77434fb9d1461a36e0a8940b0f6bb86b8dcc7fcea6ecce377aa6cd2fd2a7a951b87bf5e455" },
+]
+
+[[target]]
+triple = "x86_64-apple-darwin"
+tier = 2
+family = "macos"
+built_for = "10.12"
+min_runner = "macos-15-intel"
+
+[[target]]
+triple = "x86_64-pc-windows-gnullvm"
+tier = 2
+family = "windows"
+
+[[target]]
+triple = "x86_64-unknown-freebsd"
+tier = 2
+family = "freebsd"
+vm_arch = "x86_64"
+thread_name = true
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:x86_64-unknown-freebsd12-dev-amd64@sha256:e65cd0a7f4117ca2217fe0af7e6a609d76749768c4910a5c13224100ef6e3c0c"
+
+[target.min_vm.downgrade]
+from = "12.4"
+sets = [
+  { url = "https://github.com/dmezhnov/brandnew/releases/download/test-images/FreeBSD-12.0-amd64-kernel.txz", sha512 = "28b68c45be9ff92db02bbe78db06ce114dba59bca75687ebff45622fcf91017be4e1227cf5325c7ec45c162f6902871fb62b46b74bb70205cdf33249fe459ff0" },
+  { url = "https://github.com/dmezhnov/brandnew/releases/download/test-images/FreeBSD-12.0-amd64-base.txz", sha512 = "915e026c2b6be23d30f423efd9b7dae310b4e70a003142205204eb1eaa96ea186794ce469096dee202d6e9b5d64b65e25627d8df8bcf2fbc9036fb2e08bea6c3" },
+]
+
+[[target]]
+triple = "x86_64-unknown-illumos"
+tier = 2
+family = "illumos"
+vm_arch = "x86_64"
+min_vm = { image = { url = "https://github.com/dmezhnov/brandnew/releases/download/test-images/omnios-r151044.cloud.raw.zst", sha512 = "90c53b74bf5e2a6095bbe4e65c5455755390f21387a863bd3734a673150076643b8a6b2377cb1bcf64187f20d022a755699dc0690eef3d77a282d8069aa5f342" } }
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:x86_64-unknown-illumos-dev-amd64@sha256:07e3f96bc751171667dc7b2f0be4d10f52cd30371bedc65815a45e9aff6738e3"
+
+[[target]]
+triple = "x86_64-unknown-linux-musl"
+tier = 2
+family = "linux"
+min = "static"
+
+[[target]]
+triple = "x86_64-unknown-linux-ohos"
+tier = 2
+family = "ohos"
+
+[[target]]
+triple = "x86_64-unknown-netbsd"
+tier = 2
+family = "netbsd"
+vm_arch = "x86_64"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:x86_64-unknown-netbsd9-dev-amd64@sha256:195620f683434991b7660cd02c011a6a534fce2fbfa2adff0b4fe476328d7a57"
+
+[[target]]
+triple = "x86_64-pc-solaris"
+tier = 2
+family = "solaris"
+vm_arch = "x86_64"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:x86_64-pc-solaris-dev-amd64@sha256:a07a3fc06bf9a48ca9493ee75695fddab24f5d71937a0380f1bf488bd19f3eae"
+
+[[target]]
+triple = "aarch64-linux-android"
+tier = 2
+family = "android"
+old_image = "https://dl.google.com/android/repository/sys-img/android/arm64-v8a-21_r04.zip"
+
+[[target]]
+triple = "aarch64-unknown-fuchsia"
+tier = 2
+family = "fuchsia"
+
+[[target]]
+triple = "arm-linux-androideabi"
+tier = 2
+family = "android"
+old_image = "https://dl.google.com/android/repository/sys-img/android/armeabi-v7a-21_r04.zip"
+
+[[target]]
+triple = "arm-unknown-linux-musleabi"
+tier = 2
+family = "linux"
+min = "static"
+
+[[target]]
+triple = "arm-unknown-linux-musleabihf"
+tier = 2
+family = "linux"
+min = "static"
+
+[[target]]
+triple = "arm64ec-pc-windows-msvc"
+tier = 2
+family = "windows"
+min = "max"
+max = "11 25H2"
+runner = "windows-11-arm"
+
+[[target]]
+triple = "armv5te-unknown-linux-gnueabi"
+tier = 2
+family = "linux"
+min = "glibc 2.23"
+min_libs = [
+  { url = "https://snapshot.debian.org/archive/debian/20160824T042609Z/pool/main/g/glibc/libc6_2.23-5_armel.deb", sha512 = "2f1d428499c5fab14d87a7b6102ff9c7cfacdaf015af160b224e924f5ddfa80aeccbd89c968b6045ca2de281438c1f4b66b6cdfc306bbd957b8a896357c3430b" },
+  { url = "https://snapshot.debian.org/archive/debian/20160805T045809Z/pool/main/g/gcc-6/libgcc1_6.1.1-11_armel.deb", sha512 = "29bf7b6a5f38abf9c37eff5140500891fad8b3d58a311f74d1b0639f3bd827a42ce933b91de711e78f2b2ac7ebb11f79032f125363b8de1b044f43b8cbd46c66" },
+]
+
+[[target]]
+triple = "armv5te-unknown-linux-musleabi"
+tier = 2
+family = "linux"
+min = "static"
+
+[[target]]
+triple = "armv7-linux-androideabi"
+tier = 2
+family = "android"
+old_image = "https://dl.google.com/android/repository/sys-img/android/armeabi-v7a-21_r04.zip"
+
+[[target]]
+triple = "armv7-unknown-linux-gnueabi"
+tier = 2
+family = "linux"
+min = "glibc 2.27"
+min_libs = [
+  { url = "https://snapshot.debian.org/archive/debian/20180330T054232Z/pool/main/g/glibc/libc6_2.27-3_armel.deb", sha512 = "3fcf981ed5dde1448cdb2e7cc8f092a015ba96b4f0e46823f9de95eccdf9adee785be20fd633bb24f09c1988a3c5b69d099029e6e8d636a7450f4fb541466222" },
+  { url = "https://snapshot.debian.org/archive/debian/20180403T155114Z/pool/main/g/gcc-8/libgcc1_8-20180402-1_armel.deb", sha512 = "9f0612bc39ed6c08df144aafddf15bbca0d723a15a947835160b166ccca0a0f1887a14e50dd839ea1d02b1e4791731916007888aa4522629a7a60050e1d6137c" },
+]
+
+[[target]]
+triple = "armv7-unknown-linux-musleabi"
+tier = 2
+family = "linux"
+min = "static"
+
+[[target]]
+triple = "armv7-unknown-linux-musleabihf"
+tier = 2
+family = "linux"
+min = "static"
+
+[[target]]
+triple = "i586-unknown-linux-gnu"
+tier = 2
+family = "linux"
+min = "glibc 2.17"
+min_libs = [
+  { url = "https://snapshot.debian.org/archive/debian/20131129T215744Z/pool/main/e/eglibc/libc6_2.17-97_i386.deb", sha512 = "0f282a643c71cf689402668d60b6cae5c1c3cb3daccbb289f7e24d62ddc9001243c0e150f2a0c7f09aa46fdbaf79225f03921d9c2fa8ff70d3b1f1d5f474eeee" },
+  { url = "https://snapshot.debian.org/archive/debian/20131213T160912Z/pool/main/g/gcc-4.8/libgcc1_4.8.2-10_i386.deb", sha512 = "4cd1fba006792de0ae329cf58e9602139db6ee329a3f153e3655f445e4510b599be6df06a544e1d751823661e7c037cc30d59a6210dea175954f07d646d6de1a" },
+]
+
+[[target]]
+triple = "i586-unknown-linux-musl"
+tier = 2
+family = "linux"
+min = "static"
+
+[[target]]
+triple = "i686-linux-android"
+tier = 2
+family = "android"
+old_image = "https://dl.google.com/android/repository/sys-img/android/x86-21_r05.zip"
+
+[[target]]
+triple = "i686-pc-windows-gnu"
+tier = 2
+family = "windows"
+msys2 = "MINGW32"
+
+[[target]]
+triple = "i686-pc-windows-gnullvm"
+tier = 2
+family = "windows"
+# setup-cross-toolchain-action supports i686-gnullvm only on Ubuntu 22.04/24.04 (tested under Wine).
+runner = "ubuntu-24.04"
+
+[[target]]
+triple = "i686-unknown-freebsd"
+tier = 2
+family = "freebsd"
+vm_arch = "x86_64"
+thread_name = true
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:i686-unknown-freebsd12-dev-amd64@sha256:f51d0df581ad27e07514d5c698cba1bf5dfa3f45c4d6dee02f1a77080bace8fc"
+
+[target.min_vm.downgrade]
+from = "12.4"
+sets = [
+  { url = "https://github.com/dmezhnov/brandnew/releases/download/test-images/FreeBSD-12.0-amd64-kernel.txz", sha512 = "28b68c45be9ff92db02bbe78db06ce114dba59bca75687ebff45622fcf91017be4e1227cf5325c7ec45c162f6902871fb62b46b74bb70205cdf33249fe459ff0" },
+  { url = "https://github.com/dmezhnov/brandnew/releases/download/test-images/FreeBSD-12.0-amd64-base.txz", sha512 = "915e026c2b6be23d30f423efd9b7dae310b4e70a003142205204eb1eaa96ea186794ce469096dee202d6e9b5d64b65e25627d8df8bcf2fbc9036fb2e08bea6c3" },
+  { url = "https://github.com/dmezhnov/brandnew/releases/download/test-images/FreeBSD-12.0-amd64-lib32.txz", sha512 = "cbfe2e2bd0ddff7af360d6c48eb755a4c4154d48ff58d8500f80ef7ffe83e76d386245555904cbb5ae7a7dc0fd313940b0799d656025750f97770cb9d2c3e0e9" },
+]
+
+[[target]]
+triple = "i686-unknown-linux-musl"
+tier = 2
+family = "linux"
+min = "static"
+
+[[target]]
+triple = "riscv64a23-unknown-linux-gnu"
+tier = 2
+family = "linux"
+min = "glibc 2.39"
+min_libs = [
+  { url = "https://snapshot.debian.org/archive/debian/20240815T030336Z/pool/main/g/glibc/libc6_2.39-7_riscv64.deb", sha512 = "01d6f62e1ac450764e95ee3610602a6f4e5bdf1cd2e5828bcf81c102f58799af413a455d6a69885bb4b2c5b6f914e207fdf7877719b3eaadad9e9780bf4d6255" },
+  { url = "https://snapshot.debian.org/archive/debian/20240825T205544Z/pool/main/g/gcc-14/libgcc-s1_14.2.0-3_riscv64.deb", sha512 = "b6f6ada57793e346dc273ba411590dd5da0e42833910cc301b65aefb6f2076c0710e807860c79a53ee87c310aad505077647c04a31650f42f269425b87a1fbbe" },
+]
+
+[[target]]
+triple = "sparc64-unknown-linux-gnu"
+tier = 2
+family = "linux"
+min = "glibc 2.23"
+min_libs = [
+  { url = "https://snapshot.debian.org/archive/debian-ports/20160829T062409Z/pool-sparc64/main/g/glibc/libc6_2.23-5_sparc64.deb", sha512 = "1e86b5bde763a3ec68581b1cd8b3ee31f1ee442e61c1a48e5b626c9ae5e99b20ac437af0395ac00b0c6047e3a6181304bd815b9b32000759d81a993c1f5758ef" },
+  { url = "https://snapshot.debian.org/archive/debian-ports/20160805T184238Z/pool-sparc64/main/g/gcc-6/libgcc1_6.1.1-11_sparc64.deb", sha512 = "4c77c0e1953fafcdc0fe9ebe933ab4b086c9b450815b04f5020ff08acdbe72892c0ef39eb783eede052c25afe0df26289345110ac5d9e2dbe6243d7f8b18b262" },
+]
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:sparc64-unknown-linux-gnu-dev-amd64@sha256:704d14b7be977c3e6b8b867e6a77cb5d28ab2c783243d9a34b4d9685b419f8bd"
+
+[[target]]
+triple = "thumbv7neon-linux-androideabi"
+tier = 2
+family = "android"
+old_image = "https://dl.google.com/android/repository/sys-img/android/armeabi-v7a-21_r04.zip"
+
+[[target]]
+triple = "thumbv7neon-unknown-linux-gnueabihf"
+tier = 2
+family = "linux"
+min = "glibc 2.23"
+min_libs = [
+  { url = "https://snapshot.debian.org/archive/debian/20160824T102246Z/pool/main/g/glibc/libc6_2.23-5_armhf.deb", sha512 = "59b834be53dc2d355fb421cb319748752dc8a86352d36e4cde7c0a3da465d7f189d1b1d29b570f376f727d821acc458f6bb02016643e1a259d3634412a216c0a" },
+  { url = "https://snapshot.debian.org/archive/debian/20160810T103030Z/pool/main/g/gcc-6/libgcc1_6.1.1-11_armhf.deb", sha512 = "ebcfac79b95ee242251fd2ccf5509e453712c37ca4b0188f2f5d678549715f32caad61240137af0fc47cdac96dff08c534de79149cbac8cee4aad8890f579943" },
+]
+
+[[target]]
+triple = "x86_64-linux-android"
+tier = 2
+family = "android"
+old_image = "https://dl.google.com/android/repository/sys-img/android/x86_64-21_r05.zip"
+
+[[target]]
+triple = "x86_64-unknown-fuchsia"
+tier = 2
+family = "fuchsia"
+
+[[target]]
+triple = "x86_64-unknown-linux-gnux32"
+tier = 2
+family = "linux"
+min = "glibc 2.27"
+min_libs = [
+  { url = "https://snapshot.debian.org/archive/debian-ports/20180330T141109Z/pool-x32/main/g/glibc/libc6_2.27-3_x32.deb", sha512 = "d36ee6694b62d3d1c991db109a85e3578e155bf03bfe3408da00db5fa2b4aab7b5ea315f80f55d69509b300941cb6c7660804567e54d80894f0c1f7071e8adda" },
+  { url = "https://snapshot.debian.org/archive/debian-ports/20180403T200759Z/pool-x32/main/g/gcc-8/libgcc1_8-20180402-1_x32.deb", sha512 = "0b7f108a2b20ab9dc1b1cdf725c89acc1ba62a4646877cf0dfb1b5d18fddad63d47b831cfe4d717a5be8c3743bb27dc716e28db64d776d01925e2e8bb24b2635" },
+]
+# The action's x32 guest gets only the test binary; this runner adds new and brandnew.
+test_runner = "test/x32-runner/x32-runner.bun.ts"
+
+[[target]]
+triple = "x86_64-unknown-redox"
+tier = 2
+family = "redox"
+vm_arch = "x86_64"
+# The release image as AnyVM repacks it: static.redox-os.org answers GitHub's runners with HTTP 403.
+libc_image = { url = "https://github.com/anyvm-org/redox-builder/releases/download/v2.0.1/redox-0.9.0.qcow2.zst", sha256 = "cc9e2e64ef3cfc850e9de352738a5770995e3cf2c24523203ea1f65828880ef9" }
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:x86_64-unknown-redox-dev-amd64@sha256:2a463599b874da5993b46ee0213dda63ed9ea697c576588616ad3a0c79e3ea53"
+
+[[target]]
+triple = "aarch64-unknown-netbsd"
+tier = 3
+family = "netbsd"
+vm_arch = "aarch64"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:aarch64-unknown-netbsd9-dev-amd64@sha256:84c5fc4b6fc826dde30487c1e550f048fbc3d19e140d565392f9e4fc87444dd9"
+
+[[target]]
+triple = "aarch64-unknown-openbsd"
+tier = 3
+family = "openbsd"
+vm_arch = "aarch64"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:aarch64-unknown-openbsd8.0-dev-amd64@sha256:934c4adfed4cdedc6a0e69e044af80e04fa8a0fe61a4275f92a365d6e6dd9e5c"
+
+[[target]]
+triple = "armv6-unknown-freebsd"
+tier = 3
+family = "freebsd"
+min = "13.2"
+vm_arch = "aarch64"
+# The kernel runs 32-bit programs only on a CPU with AArch32.
+vm_cpu = "cortex-a72"
+# Older than min, so that the programs ask for nothing newer; an armv7 CPU runs armv6 libraries too.
+sysroot_image = { url = "https://archive.freebsd.org/old-releases/arm/armv6/ISO-IMAGES/12.4/FreeBSD-12.4-RELEASE-arm-armv6-RPI-B.img.xz", sha512 = "8f766700ce8b327c661928c9bf5a59e06dc92c9940dbfcbbe3f639c34d13c4f057accd464d99508ba1357903519f185e2207d5e01dc73948903322b1979388b1" }
+
+[[target]]
+triple = "armv6-unknown-netbsd-eabihf"
+tier = 3
+family = "netbsd"
+# With the libraries of 9.x a program with several threads, tests/paths.rs, crashes when a thread ends.
+min = "10.0"
+vm_arch = "aarch64"
+min_vm = { root = { url = "https://github.com/dmezhnov/brandnew/releases/download/test-images/NetBSD-10.0-evbarm-earmv6hf-base.tgz", sha512 = "425deb76968199e85d1166a3c9de1dae1ef304f1e5b45966310bdf5dbb2a85bec8d4df92d5578442ba739837b22d548444eb069e4d71bcb0b435a992be8f697a" } }
+# The kernel runs 32-bit programs only on a CPU with AArch32.
+vm_cpu = "cortex-a72"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:armv6-unknown-netbsd-eabihf9-dev-amd64@sha256:613ba42ebf86c6e628e88090d5092e5e1d99968af1e8eb6d3aa042ad696757c5"
+
+# The aarch64 guest has no 32-bit loader and libraries.
+[target.vm_root]
+url = "https://cdn.netbsd.org/pub/NetBSD/NetBSD-11.1/evbarm-earmv6hf/binary/sets/base.tgz"
+sha512 = "102b0f5001456a60f9a304bd26f19f48335ce2c0822cb4c805e9055d06e063ec4f211d4b9382ab8eef87d99f1c3738c3311582622c3e2b31ccd071caefa91ecd"
+
+[[target]]
+triple = "armv7-unknown-freebsd"
+tier = 3
+family = "freebsd"
+min = "13.2"
+vm_arch = "aarch64"
+# The kernel runs 32-bit programs only on a CPU with AArch32.
+vm_cpu = "cortex-a72"
+# Older than min, so that the programs ask for nothing newer; an armv7 CPU runs armv6 libraries too.
+sysroot_image = { url = "https://archive.freebsd.org/old-releases/arm/armv6/ISO-IMAGES/12.4/FreeBSD-12.4-RELEASE-arm-armv6-RPI-B.img.xz", sha512 = "8f766700ce8b327c661928c9bf5a59e06dc92c9940dbfcbbe3f639c34d13c4f057accd464d99508ba1357903519f185e2207d5e01dc73948903322b1979388b1" }
+
+[[target]]
+triple = "armv7-unknown-netbsd-eabihf"
+tier = 3
+family = "netbsd"
+# With the libraries of 9.x a program with several threads, tests/paths.rs, crashes when a thread ends.
+min = "10.0"
+vm_arch = "aarch64"
+min_vm = { root = { url = "https://github.com/dmezhnov/brandnew/releases/download/test-images/NetBSD-10.0-evbarm-earmv7hf-base.tgz", sha512 = "80bdec65654b858fd04f08b69fc2e14e75d3db513ca1c20ec3d0a5cb94f0222cf27e4bcb2af68b7f04ec450074c912fa1d3d458351c53195d6573baa1bfd66d8" } }
+# The kernel runs 32-bit programs only on a CPU with AArch32.
+vm_cpu = "cortex-a72"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:armv7-unknown-netbsd-eabihf9-dev-amd64@sha256:d041a07001cc2c9d3966e6e13fa9a3aaab1c9602d6bd21b5433952b026a97383"
+
+# The aarch64 guest has no 32-bit loader and libraries.
+[target.vm_root]
+url = "https://cdn.netbsd.org/pub/NetBSD/NetBSD-11.1/evbarm-earmv7hf/binary/sets/base.tgz"
+sha512 = "3709e7e39afc096ab0c3d4ce9f551524c0f1ff94d5c31db30ab3d92b7d7a1cdf3c995d4c03a901beb3fb1e73339374fcdeeaf015787e23477d0fadb78eee77d2"
+
+[[target]]
+triple = "i586-unknown-netbsd"
+tier = 3
+family = "netbsd"
+vm_arch = "i386"
+# AnyVM has no i386 guest of min; its x86_64 kernel runs these programs too.
+min_vm = { arch = "x86_64", root = { url = "https://github.com/dmezhnov/brandnew/releases/download/test-images/NetBSD-9.0-i386-base.tgz", sha512 = "d96ce6e4fcec2d10c48ff902c6a81b929a6ab4929f345f18bd961f97a50a4ce70cd293c021effc1db9228121e889f2217007e94ec6dd27bdabde90d26f597329" } }
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:i586-unknown-netbsd9-dev-amd64@sha256:79a83cf001302a3c7352744cbadb9ecefd521c4c385d2c2f96bdf97e568ad2d2"
+
+[[target]]
+triple = "i686-unknown-netbsd"
+tier = 3
+family = "netbsd"
+vm_arch = "i386"
+# AnyVM has no i386 guest of min; its x86_64 kernel runs these programs too.
+min_vm = { arch = "x86_64", root = { url = "https://github.com/dmezhnov/brandnew/releases/download/test-images/NetBSD-9.0-i386-base.tgz", sha512 = "d96ce6e4fcec2d10c48ff902c6a81b929a6ab4929f345f18bd961f97a50a4ce70cd293c021effc1db9228121e889f2217007e94ec6dd27bdabde90d26f597329" } }
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:i686-unknown-netbsd9-dev-amd64@sha256:b1591db764450f3f7728a83a2de96a13b93307f7827f412201665259c51c6c0a"
+
+[[target]]
+triple = "powerpc-unknown-freebsd"
+tier = 3
+family = "freebsd"
+min = "13.1"
+vm_arch = "powerpc64"
+# The powerpc64 guest has the 32-bit loader but no 32-bit libraries.
+vm_libs = ["lib/libthr.so.3", "lib/libc.so.7", "lib/libgcc_s.so.1"]
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:powerpc-unknown-freebsd13-dev-amd64@sha256:d07cf5e97eeb67c58550e75b1553fb085f599bd9703a7d118bbcbdb566e4a6d5"
+
+[target.min_vm.downgrade]
+from = "13.2"
+sets = [
+  { url = "https://github.com/dmezhnov/brandnew/releases/download/test-images/FreeBSD-13.1-powerpc64-kernel.txz", sha512 = "a947502c37c5f35e2a53ed519646c343e3441d3e1b46218f19877582f7880c85a4126b3c521264359822a94190ef1e500d5a4720a08b2d507179667e59f1141c" },
+  { url = "https://github.com/dmezhnov/brandnew/releases/download/test-images/FreeBSD-13.1-powerpc64-base.txz", sha512 = "48c80472a2b548eb7dca2bf1f0e9b2e4a08b38ebfc37ae2b65c20b66d84a1caec5d1ee2d8a9e46f7efaee4f37c1fa20e9b953390bb3157487d4019fedead1e9a" },
+  { url = "https://github.com/dmezhnov/brandnew/releases/download/test-images/FreeBSD-13.1-powerpc64-lib32.txz", sha512 = "b757999172bce6693f3a30374d558e22413d077d70cbf0a3bfaa8b78c045a17e1bade6433f7ea03e39b69adcc44d4fe79c25cb73a63b5d824449ba9a8288aae4" },
+]
+
+[[target]]
+triple = "powerpc-unknown-netbsd"
+tier = 3
+family = "netbsd"
+min = "11.0"
+vm_arch = "powerpc"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:powerpc-unknown-netbsd9-dev-amd64@sha256:b1b62bba1ccb4a140dcdbe550e3b210104a6d35669f2ab43116d81b843b8bfbd"
+
+[[target]]
+triple = "powerpc64-unknown-freebsd"
+tier = 3
+family = "freebsd"
+min = "13.1"
+vm_arch = "powerpc64"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:powerpc64-unknown-freebsd13-dev-amd64@sha256:87a6739579ef63b5a75a244ca4e85ff3778dd899295f86959a35142188b5d529"
+
+[target.min_vm.downgrade]
+from = "13.2"
+sets = [
+  { url = "https://github.com/dmezhnov/brandnew/releases/download/test-images/FreeBSD-13.1-powerpc64-kernel.txz", sha512 = "a947502c37c5f35e2a53ed519646c343e3441d3e1b46218f19877582f7880c85a4126b3c521264359822a94190ef1e500d5a4720a08b2d507179667e59f1141c" },
+  { url = "https://github.com/dmezhnov/brandnew/releases/download/test-images/FreeBSD-13.1-powerpc64-base.txz", sha512 = "48c80472a2b548eb7dca2bf1f0e9b2e4a08b38ebfc37ae2b65c20b66d84a1caec5d1ee2d8a9e46f7efaee4f37c1fa20e9b953390bb3157487d4019fedead1e9a" },
+]
+
+[[target]]
+triple = "powerpc64le-unknown-freebsd"
+tier = 3
+family = "freebsd"
+min = "13.1"
+vm_arch = "ppc64le"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:powerpc64le-unknown-freebsd13-dev-amd64@sha256:1d9ececf8c4e9055a1d1ad723c340c992dce1f2ab0da5579e1229c92c2a4338a"
+
+[target.min_vm.downgrade]
+from = "14.5"
+sets = [
+  { url = "https://github.com/dmezhnov/brandnew/releases/download/test-images/FreeBSD-13.1-powerpc64le-kernel.txz", sha512 = "7c062e4dde18d1afe22c0b70dda3f48dbdc539b1e2c86da85a7f7298a0d6ea45bfed437e2d0a91bf6ffa348106c9052f73fa4966e6634ecb3d8f1c1ab43426ba" },
+  { url = "https://github.com/dmezhnov/brandnew/releases/download/test-images/FreeBSD-13.1-powerpc64le-base.txz", sha512 = "eeaae03cfa7a1e24b699d0ff23a84d0c6438b94d3ad3ba6618dfc53172cea9332b28eb9d2989220c583a09d57c07f5b4be1fbecac5d5e9e928e06d1a0d78c4f2" },
+]
+
+[[target]]
+triple = "riscv64gc-unknown-freebsd"
+tier = 3
+family = "freebsd"
+min = "13.0"
+vm_arch = "riscv64"
+link_min = true
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:riscv64gc-unknown-freebsd13-dev-amd64@sha256:6dc8eb3ef56a5c9883fd45b90fcd3fde0b799a7b0b0a7ec8d6cb58b8ac666f12"
+
+[target.min_vm.downgrade]
+from = "13.2"
+sets = [
+  { url = "https://github.com/dmezhnov/brandnew/releases/download/test-images/FreeBSD-13.0-riscv64-kernel.txz", sha512 = "42a61daee76d865b5f068c875d99277f225bedef2a826a548469e4878f80651bbc3f140e847feb8b2123fc9a23f2005b2733ce2bfdfc6e769e67c835504f34dd" },
+  { url = "https://github.com/dmezhnov/brandnew/releases/download/test-images/FreeBSD-13.0-riscv64-base.txz", sha512 = "112d2dd9476da64eeb1fd2eecc3c2e414f302a3177a61d0a38c44fc2213419a98268ffbb8dbe28b77b95b12daace6ba6a55c167fc87e0c77270d2accacaec190" },
+]
+
+[[target]]
+triple = "riscv64gc-unknown-netbsd"
+tier = 3
+family = "netbsd"
+min = "11.0"
+vm_arch = "riscv64"
+test_threads = 1
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:riscv64gc-unknown-netbsd11-dev-amd64@sha256:dbf31bec18f193b4d129a7cce3d5933306bde8231e9512bfdd581e93425af333"
+
+[[target]]
+triple = "riscv64gc-unknown-openbsd"
+tier = 3
+family = "openbsd"
+vm_arch = "riscv64"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:riscv64gc-unknown-openbsd8.0-dev-amd64@sha256:a1901da4ef1220743672e9ec5461578fba767cac9738b4c916b61288a96d9d24"
+
+[[target]]
+triple = "sparc64-unknown-netbsd"
+tier = 3
+family = "netbsd"
+vm_arch = "sparc64"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:sparc64-unknown-netbsd9-dev-amd64@sha256:6580c595022e87e229b76d1b7bfbfdc10503b66e8f52213dc06a60d086c45728"
+
+# AnyVM has no sparc64 guest of min, and the installation disk of 9.0 does not start in QEMU.
+[target.min_vm.downgrade]
+from = "10.0"
+sets = [
+  { url = "https://github.com/dmezhnov/brandnew/releases/download/test-images/NetBSD-9.0-sparc64-kern-GENERIC.UP.tar.xz", sha512 = "628c057c0f4943222bf947ed52ed45a3bd1e9adc86ab756d63f3ab85084cee3dbcd0ab634b391ae1844734d1b449fc5ede26702f995c09b04640a98f1172c9d6" },
+  { url = "https://github.com/dmezhnov/brandnew/releases/download/test-images/NetBSD-9.0-sparc64-base.tar.xz", sha512 = "d84738d6fd34ef836a3b8ae6f734ddb2b25671b1c2d9734e7c32a45ed67a1b1739a4665ab4210ad6500f630b9b0052bb5ca8b6561fbf8148300dc80988d01f47" },
+]
+
+[[target]]
+triple = "sparc64-unknown-openbsd"
+tier = 3
+family = "openbsd"
+vm_arch = "sparc64"
+# The lld of the CI runner (21) cannot write what OpenBSD's loader needs on SPARC:
+# relocations of position-independent programs and PLT entries it can patch. LLVM's
+# main branch can (lld/ELF/Arch/SPARCV9.cpp), no release up to 23.1 does.
+static_link = true
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:sparc64-unknown-openbsd8.0-dev-amd64@sha256:7848378cf0123706fe7e0d7dd11a0ee749f7ab6843307aa7576f11e7aa8c0075"
+
+[[target]]
+triple = "x86_64-pc-cygwin"
+tier = 3
+family = "cygwin"
+
+[[target]]
+triple = "x86_64-unknown-dragonfly"
+tier = 3
+family = "dragonfly"
+vm_arch = "x86_64"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:x86_64-unknown-dragonfly6-dev-amd64@sha256:6c27b38d1f1af989463457647d733efb989374684f1fba110677b47757ed0f3f"
+
+[[target]]
+triple = "x86_64-unknown-openbsd"
+tier = 3
+family = "openbsd"
+vm_arch = "x86_64"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:x86_64-unknown-openbsd8.0-dev-amd64@sha256:ce24f0c95b093b8c00a45a7ad43be8a0b213617704b13c912c64083ab32cf506"
