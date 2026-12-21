@@ -1,0 +1,31 @@
+// Runs `cargo test` for x86_64-unknown-linux-gnux32 in the x32 guest of
+// taiki-e/setup-cross-toolchain-action, with new and brandnew next to the test binary.
+// Usage:
+//   bun .github/release/test/x32-runner/x32-runner.bun.ts test <triple>
+//     runs `cargo test --release --locked` with this script as the target's runner.
+//   bun .github/release/test/x32-runner/x32-runner.bun.ts exec <exe> [args...]
+//     (called by cargo) boots the guest with <exe> as /test, new and brandnew as /new
+//     and /brandnew, and exits with the test's exit status.
+// Why: the action's own runner (qemu-system-x32) puts only the test binary into the
+// guest, so tests/cli.rs finds no new/brandnew there. This script reuses what the
+// action prepared next to that runner (qemu, kernel, base initramfs whose /init runs
+// /test with the NUL-separated arguments of /args and writes the exit status to the
+// second serial port) and adds the two binaries to the appended initramfs.
+
+import { cargoTestThrough } from '../../common/cargo-test-through.ts';
+import { exec } from './exec.ts';
+
+/** Runs the mode named on the command line, test or exec; returns the exit code. */
+async function main(): Promise<number> {
+    const [mode, first, ...rest] = Bun.argv.slice(2);
+
+    if (mode === 'test' && first)
+        return cargoTestThrough(first, import.meta.path);
+    else if (mode === 'exec' && first) return await exec(first, rest);
+    else
+        throw new Error(
+            'usage: x32-runner.bun.ts test <triple> | exec <exe> [args...]',
+        );
+}
+
+if (import.meta.main) process.exit(await main());
