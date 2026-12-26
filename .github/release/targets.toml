@@ -91,7 +91,7 @@ runner = "ubuntu-26.04"
 job = "vm"
 libs = ["libc.so.7", "libgcc_s.so.1", "libthr.so.3"]
 min = "12.0"
-vm = { os = "freebsd", release = "14.5" }
+vm = { os = "freebsd", release = "15.2" }
 
 [family.netbsd]
 runner = "ubuntu-26.04"
@@ -132,7 +132,7 @@ libs = [
   "libumem.so.1",
 ]
 min = "r151044"
-vm = { os = "omnios", release = "r151054" }
+vm = { os = "omnios", release = "r151060" }
 
 [family.solaris]
 runner = "ubuntu-26.04"
