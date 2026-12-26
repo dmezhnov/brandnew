@@ -497,8 +497,8 @@ jobs:
             BRANDNEW_EXPECT_ARCH: ${{ matrix.arch }}
             MISE_AUTO_INSTALL: 'false'
             # renovate: datasource=custom.oniro-emulator depName=eclipse-oniro4openharmony/device_board_oniro
-            ONIRO_VERSION: v7.0.6
-            ONIRO_SHA256: a77a7c29b4a9fff3882906d13448c58bf895b51b72344ebe2866f7d33af2c744
+            ONIRO_VERSION: v7.0.7
+            ONIRO_SHA256: 35ffe1c830e4e6bbdf9908a5c61c4a9df074b9c71da200b7c912ba7ced903b56
         steps:
             - name: Checkout
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
