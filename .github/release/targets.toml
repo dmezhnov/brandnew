@@ -240,7 +240,7 @@ triple = "x86_64-unknown-illumos"
 tier = 2
 family = "illumos"
 vm_arch = "x86_64"
-toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:x86_64-unknown-illumos-dev-amd64@sha256:737d59886387d6b4d183290c5d5106fed9bfb88c509b931ff6da001c7a2e0db0"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:x86_64-unknown-illumos-dev-amd64@sha256:07e3f96bc751171667dc7b2f0be4d10f52cd30371bedc65815a45e9aff6738e3"
 
 [[target]]
 triple = "x86_64-unknown-linux-musl"
@@ -264,7 +264,7 @@ triple = "x86_64-pc-solaris"
 tier = 2
 family = "solaris"
 vm_arch = "x86_64"
-toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:x86_64-pc-solaris-dev-amd64@sha256:847b40cd1afa556db27ae4236b827a1c4356b67f85e4f21be086d07e08af952f"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:x86_64-pc-solaris-dev-amd64@sha256:a07a3fc06bf9a48ca9493ee75695fddab24f5d71937a0380f1bf488bd19f3eae"
 
 [[target]]
 triple = "aarch64-linux-android"
@@ -431,7 +431,7 @@ triple = "aarch64-unknown-openbsd"
 tier = 3
 family = "openbsd"
 vm_arch = "aarch64"
-toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:aarch64-unknown-openbsd8.0-dev-amd64@sha256:2f67a604e66eaa5a92d7fbddc0d85132875bc716b8745101b253547a566d636a"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:aarch64-unknown-openbsd8.0-dev-amd64@sha256:934c4adfed4cdedc6a0e69e044af80e04fa8a0fe61a4275f92a365d6e6dd9e5c"
 
 [[target]]
 triple = "armv6-unknown-freebsd"
@@ -531,14 +531,14 @@ triple = "riscv64gc-unknown-netbsd"
 tier = 3
 family = "netbsd"
 vm_arch = "riscv64"
-toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:riscv64gc-unknown-netbsd11-dev-amd64@sha256:fc4396e89fd803d7e04026ab9b643981a8dd4722f27c409cddd40f058154d429"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:riscv64gc-unknown-netbsd11-dev-amd64@sha256:dbf31bec18f193b4d129a7cce3d5933306bde8231e9512bfdd581e93425af333"
 
 [[target]]
 triple = "riscv64gc-unknown-openbsd"
 tier = 3
 family = "openbsd"
 vm_arch = "riscv64"
-toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:riscv64gc-unknown-openbsd8.0-dev-amd64@sha256:e9138f0ab2119cbcb2a16e5904ccb255a7f859c9b162422835ca75500775dbfb"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:riscv64gc-unknown-openbsd8.0-dev-amd64@sha256:a1901da4ef1220743672e9ec5461578fba767cac9738b4c916b61288a96d9d24"
 
 [[target]]
 triple = "sparc64-unknown-netbsd"
@@ -556,7 +556,7 @@ vm_arch = "sparc64"
 # relocations of position-independent programs and PLT entries it can patch. LLVM's
 # main branch can (lld/ELF/Arch/SPARCV9.cpp), no release up to 23.1 does.
 static_link = true
-toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:sparc64-unknown-openbsd8.0-dev-amd64@sha256:7a8c192eef84ad15ae55f0a7f605de8e3db1145e3e737288759a77a0e9e61653"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:sparc64-unknown-openbsd8.0-dev-amd64@sha256:7848378cf0123706fe7e0d7dd11a0ee749f7ab6843307aa7576f11e7aa8c0075"
 
 [[target]]
 triple = "x86_64-pc-cygwin"
@@ -568,11 +568,11 @@ triple = "x86_64-unknown-dragonfly"
 tier = 3
 family = "dragonfly"
 vm_arch = "x86_64"
-toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:x86_64-unknown-dragonfly6-dev-amd64@sha256:c1ec8a081f3a8989ac59115b999619d807eb352f82ec33fabdd2d527bb82ed8c"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:x86_64-unknown-dragonfly6-dev-amd64@sha256:6c27b38d1f1af989463457647d733efb989374684f1fba110677b47757ed0f3f"
 
 [[target]]
 triple = "x86_64-unknown-openbsd"
 tier = 3
 family = "openbsd"
 vm_arch = "x86_64"
-toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:x86_64-unknown-openbsd8.0-dev-amd64@sha256:b4d5dcebd142dafa2a934da7559e8f7291a7363c5851a433ad9b125bb5bbd9a8"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:x86_64-unknown-openbsd8.0-dev-amd64@sha256:ce24f0c95b093b8c00a45a7ad43be8a0b213617704b13c912c64083ab32cf506"
