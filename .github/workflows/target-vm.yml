@@ -34,7 +34,7 @@ jobs:
             NIGHTLY: nightly-2026-12-28
             # Its release also fixes the guest images it downloads.
             # renovate: datasource=pypi depName=anyvm.py
-            ANYVM_VERSION: 0.7.9
+            ANYVM_VERSION: 0.8.0
             # renovate: datasource=crate depName=fuse-ufs versioning=semver
             FUSE_UFS_VERSION: 0.6.0
             # Reads the disk image of Redox 0.9.0: its release of that time.
