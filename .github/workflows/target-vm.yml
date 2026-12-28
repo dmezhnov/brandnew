@@ -31,7 +31,7 @@ jobs:
             MISE_AUTO_INSTALL: 'false'
             # Tier 3 targets have no prebuilt std: this nightly builds it.
             # renovate: datasource=rust-version depName=rust-nightly versioning=rust-release-channel
-            NIGHTLY: nightly-2026-12-27
+            NIGHTLY: nightly-2026-12-28
             # Its release also fixes the guest images it downloads.
             # renovate: datasource=pypi depName=anyvm.py
             ANYVM_VERSION: 0.7.9
