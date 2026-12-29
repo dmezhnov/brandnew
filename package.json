@@ -6,11 +6,11 @@
         "@eslint/js": "10.0.1",
         "@stylistic/eslint-plugin": "6.1.1",
         "@types/bun": "1.5.0",
-        "@typescript-eslint/utils": "8.77.0",
+        "@typescript-eslint/utils": "8.79.0",
         "eslint": "10.17.0",
         "jiti": "2.7.0",
         "typescript": "6.0.3",
-        "typescript-eslint": "8.77.0"
+        "typescript-eslint": "8.79.0"
     },
     "packageManager": "bun@1.5.0"
 }
