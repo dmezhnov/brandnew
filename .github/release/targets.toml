@@ -352,7 +352,7 @@ min_libs = [
   { url = "https://snapshot.debian.org/archive/debian/20180330T054232Z/pool/main/g/glibc/libc6_2.27-3_powerpc.deb", sha512 = "ee378f4f6fc5815d15493ae62e138fcb0d4c92f646cac8689f08f5f73e7f4b513658df99be75850918b145fcf84b6df0e744a17ce3cea0a400d80c6892a33b62" },
   { url = "https://snapshot.debian.org/archive/debian/20180403T054548Z/pool/main/g/gcc-8/libgcc1_8-20180402-1_powerpc.deb", sha512 = "afdbdb148244e5ca94be0b56ed27abcceef58fcc721320357b0166a80ec9ccacad29ef705b8389b906e3baa38fdf5cdd2ecec7e8b42688157d660e2de60d867a" },
 ]
-toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:powerpc-unknown-linux-gnu-dev-amd64@sha256:1bdfac30b1eb42593b4d794da78bab5bfaf0fc7b65e371d25601a64b5d9c38f2"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:powerpc-unknown-linux-gnu-dev-amd64@sha256:b3ebd7fb7a60832987c45a84a122d1c8b52df0a9dd49ea94df3e063ef1eb2891"
 
 [[target]]
 triple = "powerpc64-unknown-linux-gnu"
@@ -363,7 +363,7 @@ min_libs = [
   { url = "https://snapshot.debian.org/archive/debian-ports/20180330T141109Z/pool-ppc64/main/g/glibc/libc6_2.27-3_ppc64.deb", sha512 = "e836e4cfc1adc6133b86981551cab70fd9d61091c529420602f631cb2a93d439bee5397da74ee84472661305dd5ba08f0056028cc80651160357661a21d16035" },
   { url = "https://snapshot.debian.org/archive/debian-ports/20180403T020503Z/pool-ppc64/main/g/gcc-8/libgcc1_8-20180402-1_ppc64.deb", sha512 = "fe4cb3d9bb133e461004e064dada81c0e45838ac77b3b948f3e8c6b8dd84fa8d672bfb3d00aa9d153cad96bb867326a3953e6c8dd4693ad7b21737592350b508" },
 ]
-toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:powerpc64-unknown-linux-gnu-dev-amd64@sha256:d03566a7bd83b95da3d990626d59537b2dc95abb8be8864d5b6d00a62a13ce3f"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:powerpc64-unknown-linux-gnu-dev-amd64@sha256:763546bb8347140eeedb6cd82dd200e79bd693591782913eaa31c349e931ebc6"
 
 [[target]]
 triple = "powerpc64-unknown-linux-musl"
@@ -381,7 +381,7 @@ min_libs = [
   { url = "https://snapshot.debian.org/archive/debian/20180330T054232Z/pool/main/g/glibc/libc6_2.27-3_ppc64el.deb", sha512 = "2ec23e0c7b57b6558a70281018254d98edfd2d2455a4c16821951dffd3e761df8600341f4ab074141692215f9e947feaf40c5b273ede33514c7e9a2260c90530" },
   { url = "https://snapshot.debian.org/archive/debian/20180403T054548Z/pool/main/g/gcc-8/libgcc1_8-20180402-1_ppc64el.deb", sha512 = "494f4aad87e9d3c1f57261301c8e1d8f44f67082a713bfdd290bc9a99d30124fcf4499156de5ab6a0dee8866c97f1310adc9d9850ae92395bf2c134e8ed41e25" },
 ]
-toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:powerpc64le-unknown-linux-gnu-dev-amd64@sha256:c34fc5da14982d748468476f938b8d51d68bb6ca82184f6007ac3c61695693e6"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:powerpc64le-unknown-linux-gnu-dev-amd64@sha256:28eab640627bea2bf1adf1c62e9dafb3398a1c0fc36b015aece5f38db10e240d"
 
 [[target]]
 triple = "powerpc64le-unknown-linux-musl"
@@ -448,7 +448,7 @@ tier = 2
 family = "illumos"
 vm_arch = "x86_64"
 min_vm = { image = { url = "https://github.com/dmezhnov/brandnew/releases/download/test-images/omnios-r151044.cloud.raw.zst", sha512 = "90c53b74bf5e2a6095bbe4e65c5455755390f21387a863bd3734a673150076643b8a6b2377cb1bcf64187f20d022a755699dc0690eef3d77a282d8069aa5f342" } }
-toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:x86_64-unknown-illumos-dev-amd64@sha256:07e3f96bc751171667dc7b2f0be4d10f52cd30371bedc65815a45e9aff6738e3"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:x86_64-unknown-illumos-dev-amd64@sha256:fac4c9657cefabbb2b39e7e4dbc87b043944f09c22faae8b6f201b84e04e7a7c"
 
 [[target]]
 triple = "x86_64-unknown-linux-musl"
@@ -473,7 +473,7 @@ triple = "x86_64-pc-solaris"
 tier = 2
 family = "solaris"
 vm_arch = "x86_64"
-toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:x86_64-pc-solaris-dev-amd64@sha256:a07a3fc06bf9a48ca9493ee75695fddab24f5d71937a0380f1bf488bd19f3eae"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:x86_64-pc-solaris-dev-amd64@sha256:7c9f01ee5ee12a77fbb82c0bcebdf91c4d4cac0ecd6e813071058735be54195f"
 
 [[target]]
 triple = "aarch64-linux-android"
@@ -632,7 +632,7 @@ min_libs = [
   { url = "https://snapshot.debian.org/archive/debian-ports/20160829T062409Z/pool-sparc64/main/g/glibc/libc6_2.23-5_sparc64.deb", sha512 = "1e86b5bde763a3ec68581b1cd8b3ee31f1ee442e61c1a48e5b626c9ae5e99b20ac437af0395ac00b0c6047e3a6181304bd815b9b32000759d81a993c1f5758ef" },
   { url = "https://snapshot.debian.org/archive/debian-ports/20160805T184238Z/pool-sparc64/main/g/gcc-6/libgcc1_6.1.1-11_sparc64.deb", sha512 = "4c77c0e1953fafcdc0fe9ebe933ab4b086c9b450815b04f5020ff08acdbe72892c0ef39eb783eede052c25afe0df26289345110ac5d9e2dbe6243d7f8b18b262" },
 ]
-toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:sparc64-unknown-linux-gnu-dev-amd64@sha256:704d14b7be977c3e6b8b867e6a77cb5d28ab2c783243d9a34b4d9685b419f8bd"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:sparc64-unknown-linux-gnu-dev-amd64@sha256:2748c87ccc0ff07f429e359be8ee11a1853a9c612bfe2012a916565725cc039d"
 
 [[target]]
 triple = "thumbv7neon-linux-androideabi"
@@ -694,7 +694,7 @@ triple = "aarch64-unknown-openbsd"
 tier = 3
 family = "openbsd"
 vm_arch = "aarch64"
-toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:aarch64-unknown-openbsd8.0-dev-amd64@sha256:934c4adfed4cdedc6a0e69e044af80e04fa8a0fe61a4275f92a365d6e6dd9e5c"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:aarch64-unknown-openbsd8.0-dev-amd64@sha256:39d546bc630b5e209f301b9aa591a4bcd3d25dbddd5e67f9e6e4e1dfba0d525d"
 
 [[target]]
 triple = "armv6-unknown-freebsd"
@@ -849,14 +849,14 @@ family = "netbsd"
 min = "11.0"
 vm_arch = "riscv64"
 test_threads = 1
-toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:riscv64gc-unknown-netbsd11-dev-amd64@sha256:dbf31bec18f193b4d129a7cce3d5933306bde8231e9512bfdd581e93425af333"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:riscv64gc-unknown-netbsd11-dev-amd64@sha256:8b292b4172b186516c71499d746bbb40ab12bec99102c8b1fe67879aad7a33f6"
 
 [[target]]
 triple = "riscv64gc-unknown-openbsd"
 tier = 3
 family = "openbsd"
 vm_arch = "riscv64"
-toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:riscv64gc-unknown-openbsd8.0-dev-amd64@sha256:a1901da4ef1220743672e9ec5461578fba767cac9738b4c916b61288a96d9d24"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:riscv64gc-unknown-openbsd8.0-dev-amd64@sha256:ce1330851b3980d945f52283292d49088b09362b63a5a4ee8a5690324c24822a"
 
 [[target]]
 triple = "sparc64-unknown-netbsd"
@@ -882,7 +882,7 @@ vm_arch = "sparc64"
 # relocations of position-independent programs and PLT entries it can patch. LLVM's
 # main branch can (lld/ELF/Arch/SPARCV9.cpp), no release up to 23.1 does.
 static_link = true
-toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:sparc64-unknown-openbsd8.0-dev-amd64@sha256:7848378cf0123706fe7e0d7dd11a0ee749f7ab6843307aa7576f11e7aa8c0075"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:sparc64-unknown-openbsd8.0-dev-amd64@sha256:ca8438245455813ab230608644001f934e03af654d489472fbca01779ab3ed39"
 
 [[target]]
 triple = "x86_64-pc-cygwin"
@@ -894,11 +894,11 @@ triple = "x86_64-unknown-dragonfly"
 tier = 3
 family = "dragonfly"
 vm_arch = "x86_64"
-toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:x86_64-unknown-dragonfly6-dev-amd64@sha256:6c27b38d1f1af989463457647d733efb989374684f1fba110677b47757ed0f3f"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:x86_64-unknown-dragonfly6-dev-amd64@sha256:44e94343b5b774eb249057f0e8cf5256ee50012ccec0a644131e0ad63878bf63"
 
 [[target]]
 triple = "x86_64-unknown-openbsd"
 tier = 3
 family = "openbsd"
 vm_arch = "x86_64"
-toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:x86_64-unknown-openbsd8.0-dev-amd64@sha256:ce24f0c95b093b8c00a45a7ad43be8a0b213617704b13c912c64083ab32cf506"
+toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:x86_64-unknown-openbsd8.0-dev-amd64@sha256:e81e8ef287e9186d45b4521f1ebefc67a1e9b0a5450522ca3559a4f40bb0f357"
