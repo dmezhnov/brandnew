@@ -30,7 +30,7 @@ jobs:
             MISE_AUTO_INSTALL: 'false'
             # No prebuilt std for this target: this nightly builds it.
             # renovate: datasource=rust-version depName=rust-nightly versioning=rust-release-channel
-            NIGHTLY: nightly-2026-12-30
+            NIGHTLY: nightly-2027-01-02
         steps:
             - name: Checkout
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
