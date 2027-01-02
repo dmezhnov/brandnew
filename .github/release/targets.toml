@@ -688,7 +688,7 @@ tier = 2
 family = "redox"
 vm_arch = "x86_64"
 # The release image as AnyVM repacks it: static.redox-os.org answers GitHub's runners with HTTP 403.
-libc_image = { url = "https://github.com/anyvm-org/redox-builder/releases/download/v2.0.1/redox-0.9.0.qcow2.zst", sha256 = "cc9e2e64ef3cfc850e9de352738a5770995e3cf2c24523203ea1f65828880ef9" }
+libc_image = { url = "https://github.com/anyvm-org/redox-builder/releases/download/v2.0.2/redox-0.9.0.qcow2.zst", sha256 = "47b65a5bf20057a3bedb229ce45bc1b2786c8cbe5274a6e0fe149422834518e3" }
 toolchain_image = "ghcr.io/taiki-e/rust-cross-toolchain:x86_64-unknown-redox-dev-amd64@sha256:2a463599b874da5993b46ee0213dda63ed9ea697c576588616ad3a0c79e3ea53"
 
 [[target]]
